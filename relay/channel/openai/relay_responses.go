@@ -56,13 +56,11 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			info.CountBillableToolCall(dto.BuildInCallFunctionCall, output.Name)
 		}
 	}
+	info.ApplyVendorToolUsage(responseBody)
 
 	imageCounter := &relaycommon.ImageGenerationCallCounter{}
-	if !relaycommon.IsNonBillableResponsesStatus(responsesResponse.Status) {
-		for i := range responsesResponse.Output {
-			idx := i
-			imageCounter.Observe(&responsesResponse.Output[i], &idx)
-		}
+	for i := range responsesResponse.Output {
+		imageCounter.Observe(&responsesResponse.Output[i], &i)
 	}
 	imageCounter.Commit(info)
 
@@ -104,7 +102,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
 		if isResponsesStreamFailureEvent(streamResponse) {
-			accumulator.Observe(&streamResponse)
+			accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
 			streamErr = responsesStreamFailureError(streamResponse)
 			if forwarded || responseWriterStarted(c) {
 				flushPendingEvents()
@@ -115,7 +113,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			return
 		}
 		if !forwarded && isResponsesStreamEarlyLifecycleEvent(streamResponse.Type) {
-			accumulator.Observe(&streamResponse)
+			accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
 			pendingEvents = append(pendingEvents, responsesStreamEvent{
 				response: streamResponse,
 				data:     data,
@@ -125,7 +123,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		flushPendingEvents()
 		sendResponsesStreamData(c, streamResponse, data)
 		forwarded = true
-		accumulator.Observe(&streamResponse)
+		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
 		switch streamResponse.Type {
 		case "response.completed", "response.done":
 			completed = true
