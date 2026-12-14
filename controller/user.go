@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -387,16 +388,19 @@ func userListPage(c *gin.Context) *common.PageInfo {
 	return page
 }
 
+func canReadUserActivity(c *gin.Context) bool {
+	if !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.AuditRead) {
+		return false
+	}
+	return !c.GetBool("use_access_token") || c.GetBool("access_token_legacy") ||
+		service.AccessTokenScopeGranted(c.GetStringSlice("access_token_scopes"), service.AccessTokenScopeOf(authz.AuditRead))
+}
+
 func respondUserList(c *gin.Context, page *common.PageInfo, users []*model.User, total int64) {
 	page.SetTotal(int(total))
 	page.SetItems(users)
 	role := c.GetInt("role")
-	// Reading the user directory alone never grants access to audit IPs.
-	canReadAudit := authz.Can(c.GetInt("id"), role, authz.AuditRead)
-	if c.GetBool("use_access_token") && !c.GetBool("access_token_legacy") {
-		canReadAudit = canReadAudit && service.AccessTokenScopeGranted(c.GetStringSlice("access_token_scopes"), service.AccessTokenScopeOf(authz.AuditRead))
-	}
-	if canReadAudit && len(users) > 0 {
+	if canReadUserActivity(c) && len(users) > 0 {
 		activity, err := model.GetUserRegistrationActivity(users, role)
 		if err != nil {
 			logger.LogError(c.Request.Context(), common.LogText("Failed to load registration activity: %v", err))
@@ -419,6 +423,10 @@ func respondUserList(c *gin.Context, page *common.PageInfo, users []*model.User,
 }
 
 func GetAllUsers(c *gin.Context) {
+	if c.Query("registration_ip") != "" || c.Query("login_ip") != "" || c.Query("last_login_ip") != "" {
+		SearchUsers(c)
+		return
+	}
 	pageInfo := userListPage(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
 	users, total, err := model.GetAllUsers(pageInfo, sortOptions)
@@ -431,6 +439,29 @@ func GetAllUsers(c *gin.Context) {
 }
 
 func SearchUsers(c *gin.Context) {
+	filter := model.UserIPFilter{ViewerRole: c.GetInt("role")}
+	for key, dst := range map[string]*netip.Addr{
+		"registration_ip": &filter.RegistrationIP,
+		"login_ip":        &filter.LoginIP,
+		"last_login_ip":   &filter.LastLoginIP,
+	} {
+		raw := strings.TrimSpace(c.Query(key))
+		if raw == "" {
+			continue
+		}
+		// A result count alone can reveal who used an address.
+		if !canReadUserActivity(c) {
+			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+			return
+		}
+		addr, err := netip.ParseAddr(raw)
+		if err != nil || addr.Zone() != "" {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Enter a valid IPv4 or IPv6 address."))
+			return
+		}
+		*dst = addr.Unmap()
+	}
+
 	keyword := c.Query("keyword")
 	group := c.Query("group")
 	var role *int
@@ -447,7 +478,7 @@ func SearchUsers(c *gin.Context) {
 	}
 	pageInfo := userListPage(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
-	users, total, err := model.SearchUsers(keyword, group, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
+	users, total, err := model.SearchUsersWithIP(keyword, group, role, status, filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
 	if err != nil {
 		common.ApiError(c, err)
 		return

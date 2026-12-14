@@ -437,6 +437,10 @@ func GetAllUsers(pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (use
 }
 
 func SearchUsers(keyword string, group string, role *int, status *int, startIdx int, num int, sortOptions ...UserSortOptions) ([]*User, int64, error) {
+	return SearchUsersWithIP(keyword, group, role, status, UserIPFilter{}, startIdx, num, sortOptions...)
+}
+
+func SearchUsersWithIP(keyword string, group string, role *int, status *int, ipFilter UserIPFilter, startIdx int, num int, sortOptions ...UserSortOptions) ([]*User, int64, error) {
 	var users []*User
 	var total int64
 	var err error
@@ -469,7 +473,7 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 
 	query = query.Where("("+likeCondition+")", likeArgs...)
 	if group != "" {
-		query = query.Where(commonGroupCol+" = ?", group)
+		query = query.Where(map[string]any{"group": group})
 	}
 	if role != nil {
 		query = query.Where("role = ?", *role)
@@ -480,6 +484,12 @@ func SearchUsers(keyword string, group string, role *int, status *int, startIdx 
 		} else {
 			query = query.Where("deleted_at IS NULL").Where("status = ?", *status)
 		}
+	}
+
+	query, err = ipFilter.apply(tx, query)
+	if err != nil {
+		tx.Rollback()
+		return nil, 0, err
 	}
 
 	// 获取总数

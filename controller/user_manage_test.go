@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"sort"
 	"strconv"
@@ -815,4 +816,96 @@ func TestBlockedIPDisablesOnlyUnfundedAccounts(t *testing.T) {
 	require.NoError(t, err)
 	require.Zero(t, repeat.Disabled, "a manual restore must survive the same evidence")
 	require.Equal(t, http.StatusNoContent, checkKey())
+}
+
+func TestUserIPSearch(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	for id := 1; id <= 6; id++ {
+		name := fmt.Sprintf("ip-user-%d", id)
+		status := common.UserStatusEnabled
+		if id == 3 {
+			status = common.UserStatusDisabled
+		}
+		require.NoError(t, db.Create(&model.User{Id: id, Username: name, AffCode: name, Role: common.RoleCommonUser, Status: status, Group: "ip-test"}).Error)
+	}
+	const ip = "192.0.2.8"
+	const signup = "203.0.113.2"
+	entries := []model.AuditLog{
+		{UserId: 1, Action: "login", Success: true, Ip: ip, CreatedAt: 10},
+		{UserId: 1, Action: "login", Success: true, Ip: ip, CreatedAt: 20},
+		{UserId: 1, Action: "login", Success: true, Ip: "198.51.100.8", CreatedAt: 20},
+		{UserId: 1, Action: "register", Success: true, Ip: signup, CreatedAt: 5},
+		{UserId: 1, Action: "register", Success: true, Ip: ip, CreatedAt: 7},
+		{UserId: 2, Action: "login", Success: true, Ip: "::ffff:" + ip, CreatedAt: 11},
+		{UserId: 2, Action: "login", Success: false, Ip: "198.51.100.8", CreatedAt: 12},
+		{UserId: 3, Action: "login", Success: true, Ip: ip, CreatedAt: 10},
+		{UserId: 3, Action: "register", Success: true, Ip: signup, CreatedAt: 6},
+		{UserId: 4, Action: "login", Success: false, Ip: ip, CreatedAt: 10},
+		{UserId: 4, Action: "login", Success: true, Ip: "192.0.2.80", CreatedAt: 20},
+		{UserId: 5, Action: "register", Success: true, Ip: "2001:0DB8:0:0:0:0:0:1", CreatedAt: 6},
+		{UserId: 6, Action: "login", Success: true, Ip: ip, CreatedAt: 15, ActorRole: common.RoleRootUser},
+	}
+	for i := range entries {
+		entries[i].EventId = fmt.Sprintf("ip-filter-%d", i)
+		if entries[i].ActorRole == 0 {
+			entries[i].ActorRole = common.RoleCommonUser
+		}
+	}
+	require.NoError(t, model.LOG_DB.Create(&entries).Error)
+	query := func(filter string, restricted bool) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest("GET", "/api/user/search?"+filter, nil)
+		ctx.Set("id", 999)
+		ctx.Set("role", common.RoleRootUser)
+		if restricted {
+			ctx.Set("use_access_token", true)
+			ctx.Set("access_token_scopes", []string{"user:read"})
+		}
+		SearchUsers(ctx)
+		return rec
+	}
+	for _, tc := range []struct {
+		filter string
+		total  int
+		want   []int
+	}{
+		{"login_ip=" + ip + "&page_size=2&p=2&sort_by=id&sort_order=asc", 4, []int{3, 6}},
+		{"last_login_ip=" + ip, 3, []int{6, 3, 2}},
+		{"registration_ip=" + signup + "&login_ip=" + ip, 2, []int{3, 1}},
+		{"registration_ip=" + signup + "&last_login_ip=" + ip + "&status=2&keyword=ip-user&group=ip-test", 1, []int{3}},
+		{"registration_ip=" + ip, 0, nil},
+		{"login_ip=" + ip + "&group=unrelated", 0, nil},
+		{"registration_ip=2001%3Adb8%3A%3A1", 1, []int{5}},
+		{"login_ip=198.51.100.99", 0, nil},
+	} {
+		t.Run(tc.filter, func(t *testing.T) {
+			rec := query(tc.filter, false)
+			var response struct {
+				Success bool
+				Data    struct {
+					Total int
+					Items []model.User
+				}
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+			require.True(t, response.Success, rec.Body.String())
+			assert.Equal(t, tc.total, response.Data.Total)
+			var got []int
+			for _, user := range response.Data.Items {
+				got = append(got, user.Id)
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+	// A previous root event is hidden even if the user has since been demoted.
+	visible, total, err := model.SearchUsersWithIP("", "", nil, nil, model.UserIPFilter{
+		LoginIP: netip.MustParseAddr(ip), ViewerRole: common.RoleAdminUser,
+	}, 0, 20, model.NewUserSortOptions("id", "asc"))
+	require.NoError(t, err)
+	require.EqualValues(t, 3, total)
+	require.Len(t, visible, 3)
+	assert.Equal(t, 3, visible[2].Id)
+	assert.Equal(t, http.StatusBadRequest, query("login_ip=192.0.2", false).Code)
+	assert.Equal(t, http.StatusForbidden, query("login_ip="+ip, true).Code)
 }
