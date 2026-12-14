@@ -87,7 +87,7 @@ func (s *StreamStatus) SetEndReason(reason StreamEndReason, err error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.ended || canPromoteStreamEndReason(s.EndReason, reason) {
+	if !s.ended || (s.ErrorCount == 0 && canPromoteStreamEndReason(s.EndReason, reason)) {
 		s.EndReason = reason
 		s.EndError = err
 		s.ended = true

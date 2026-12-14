@@ -307,6 +307,16 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			continue
 		}
 
+		if isInsufficientBalance || decision.Action != "retry" {
+			break
+		}
+		// Re-select plugin and multi-key channels so each retry consumes its
+		// configured attempt and refreshes any disabled credential.
+		if channel.Type == constant.ChannelTypeTaskPlugin || common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey) {
+			relayInfo.ChannelMeta = &relaycommon.ChannelMeta{}
+			continue
+		}
+
 		channelFailureCount := recordRequestChannelFailure(retryParam, channel.Id)
 		if shouldExcludeChannelForRequestFailure(channelFailureCount) && retryParam.Excluded != nil {
 			retryParam.Excluded[channel.Id] = struct{}{}
@@ -317,13 +327,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		} else if channelFailureCount < perRequestChannelFailureLimit {
 			relayInfo.ChannelMeta = nil
 			retryParam.ResetRetryNextTry()
-		}
-
-		if isInsufficientBalance {
-			break
-		}
-		if decision.Action != "retry" {
-			break
 		}
 	}
 
