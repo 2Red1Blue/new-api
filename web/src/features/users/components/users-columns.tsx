@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 import { ActivityTimeCell } from '@/components/activity-time-cell'
 import { BadgeCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
+import { LearnMore } from '@/components/learn-more'
 import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
 import { TableId } from '@/components/table-id'
@@ -99,6 +100,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
           const username = row.getValue('username') as string
           const displayName = row.original.display_name
           const remark = row.original.remark
+          const rapidTokenSetupHelp = t('About rapid token setup')
 
           return (
             <div className='flex min-w-[160px] flex-col gap-1'>
@@ -133,12 +135,66 @@ export function useUsersColumns(): ColumnDef<User>[] {
                   <LongText>{displayName}</LongText>
                 </div>
               )}
+              {row.original.rapid_token_setup && (
+                <div className='flex flex-wrap items-center gap-1'>
+                  <StatusBadge
+                    label={t('Rapid token setup')}
+                    variant='warning'
+                    copyable={false}
+                    className='h-auto min-h-5 whitespace-normal'
+                  />
+                  <LearnMore
+                    triggerProps={{ 'aria-label': rapidTokenSetupHelp }}
+                    contentProps={{ 'aria-label': rapidTokenSetupHelp }}
+                  >
+                    {t(
+                      'This account signed in, created an API token, and batch-viewed API token keys within 10 seconds of registration. This signal is for manual review.'
+                    )}
+                  </LearnMore>
+                </div>
+              )}
             </div>
           )
         },
         enableHiding: false,
         size: 220,
         meta: { mobileTitle: true },
+      },
+      {
+        accessorKey: 'email',
+        header: t('Email'),
+        cell: ({ row }) => (
+          <bdi className='block max-w-[220px] wrap-anywhere'>
+            {row.original.email || t('Unknown')}
+          </bdi>
+        ),
+        size: 210,
+        enableSorting: false,
+        meta: { mobileOrder: 50 },
+      },
+      {
+        accessorKey: 'registration_ip',
+        header: t('Registration IP'),
+        cell: ({ row }) => (
+          <bdi className='block max-w-[210px] font-mono wrap-anywhere'>
+            {row.original.registration_ip || t('Unknown')}
+          </bdi>
+        ),
+        size: 170,
+        enableSorting: false,
+        meta: { mobileOrder: 60 },
+      },
+      {
+        accessorKey: 'last_login_ip',
+        header: t('Last login IP'),
+        cell: ({ row }) => (
+          <bdi className='block max-w-[210px] font-mono wrap-anywhere'>
+            {row.original.last_login_ip || t('Unknown')}
+          </bdi>
+        ),
+        size: 170,
+        enableSorting: false,
+        meta: { mobileOrder: 70 },
       },
       {
         accessorKey: 'status',

@@ -237,7 +237,26 @@ func passwordRegistrationPolicy() (requireEmail bool, err error) {
 	return common.EmailVerificationEnabled, nil
 }
 
+func rejectBlockedRegistration(c *gin.Context) bool {
+	if !model.RegistrationIPBlocked(c.ClientIP()) {
+		return false
+	}
+	common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Registration is not available from this IP address."))
+	return true
+}
+
+func recordRegistration(c *gin.Context, user *model.User, method string) {
+	model.RecordAuditLog(c, model.AuditLog{
+		UserId: user.Id, Username: user.Username, ActorRole: user.Role,
+		Category: model.AuditCategorySecurity, Action: "register", AuthMethod: method,
+		Success: true, Content: "Account registered",
+	})
+}
+
 func Register(c *gin.Context) {
+	if rejectBlockedRegistration(c) {
+		return
+	}
 	requireEmail, err := passwordRegistrationPolicy()
 	if err != nil {
 		common.ApiError(c, err)
@@ -312,6 +331,8 @@ func Register(c *gin.Context) {
 		return
 	}
 
+	recordRegistration(c, &cleanUser, "password")
+
 	// 获取插入后的用户ID
 	var insertedUser model.User
 	if err := model.DB.Where("username = ?", cleanUser.Username).First(&insertedUser).Error; err != nil {
@@ -355,8 +376,47 @@ func Register(c *gin.Context) {
 	return
 }
 
+func userListPage(c *gin.Context) *common.PageInfo {
+	page := common.GetPageQuery(c)
+	if page.PageSize < 1 {
+		page.PageSize = common.ItemsPerPage
+	}
+	return page
+}
+
+func respondUserList(c *gin.Context, page *common.PageInfo, users []*model.User, total int64) {
+	page.SetTotal(int(total))
+	page.SetItems(users)
+	role := c.GetInt("role")
+	// Reading the user directory alone never grants access to audit IPs.
+	canReadAudit := authz.Can(c.GetInt("id"), role, authz.AuditRead)
+	if c.GetBool("use_access_token") && !c.GetBool("access_token_legacy") {
+		canReadAudit = canReadAudit && service.AccessTokenScopeGranted(c.GetStringSlice("access_token_scopes"), service.AccessTokenScopeOf(authz.AuditRead))
+	}
+	if canReadAudit && len(users) > 0 {
+		activity, err := model.GetUserRegistrationActivity(users, role)
+		if err != nil {
+			logger.LogError(c.Request.Context(), common.LogText("Failed to load registration activity: %v", err))
+		} else {
+			type userListItem struct {
+				*model.User
+				model.UserRegistrationActivity
+			}
+			items := make([]userListItem, len(users))
+			for i, user := range users {
+				items[i].User = user
+				if role == common.RoleRootUser || user.Role < common.RoleRootUser {
+					items[i].UserRegistrationActivity = activity[user.Id]
+				}
+			}
+			page.SetItems(items)
+		}
+	}
+	common.ApiSuccess(c, page)
+}
+
 func GetAllUsers(c *gin.Context) {
-	pageInfo := common.GetPageQuery(c)
+	pageInfo := userListPage(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
 	users, total, err := model.GetAllUsers(pageInfo, sortOptions)
 	if err != nil {
@@ -364,11 +424,7 @@ func GetAllUsers(c *gin.Context) {
 		return
 	}
 
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
-
-	common.ApiSuccess(c, pageInfo)
-	return
+	respondUserList(c, pageInfo, users, total)
 }
 
 func SearchUsers(c *gin.Context) {
@@ -386,7 +442,7 @@ func SearchUsers(c *gin.Context) {
 			status = &parsed
 		}
 	}
-	pageInfo := common.GetPageQuery(c)
+	pageInfo := userListPage(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
 	users, total, err := model.SearchUsers(keyword, group, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
 	if err != nil {
@@ -394,10 +450,7 @@ func SearchUsers(c *gin.Context) {
 		return
 	}
 
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
-	common.ApiSuccess(c, pageInfo)
-	return
+	respondUserList(c, pageInfo, users, total)
 }
 
 func canManageTargetRole(myRole int, targetRole int) bool {

@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -297,6 +298,86 @@ func TestPublicEmailResponsesDoNotWaitForDelivery(t *testing.T) {
 				assert.JSONEq(t, `{"success":true,"message":""}`, result.Body.String())
 			})
 		})
+	}
+}
+
+func TestRegistrationIPBlacklistAndUserActivity(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
+	register, password, verification := common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
+	common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled = true, true, false
+	const key = "RegistrationIPBlacklist"
+	configureEmailDelivery(t, map[string]string{})
+	t.Cleanup(func() {
+		common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled = register, password, verification
+		require.NoError(t, model.UpdateOption(key, ""))
+	})
+
+	require.NoError(t, model.UpdateOption(key, "192.0.2.41,\n2001:db8::41"))
+	require.Error(t, model.UpdateOption(key, "192.0.2.5,invalid"))
+	engine := gin.New()
+	require.NoError(t, engine.SetTrustedProxies([]string{"127.0.0.1"}))
+	engine.POST("/api/user/register", Register)
+	engine.GET("/api/verification", SendEmailVerification)
+	const payload = `{"username":"guard-test","password":"test-password-123"}`
+	for _, addr := range []string{"192.0.2.41:1234", "[::ffff:192.0.2.41]:1234", "[2001:db8:0::41]:1234"} {
+		for _, path := range []string{"/api/user/register", "/api/verification"} {
+			method := http.MethodPost
+			if path == "/api/verification" {
+				method = http.MethodGet
+			}
+			req := httptest.NewRequest(method, path, strings.NewReader(payload))
+			req.RemoteAddr = addr
+			req.Header.Set("X-Forwarded-For", "192.0.2.99")
+			w := httptest.NewRecorder()
+			engine.ServeHTTP(w, req)
+			require.Equal(t, http.StatusForbidden, w.Code)
+		}
+	}
+	var count int64
+	require.NoError(t, db.Model(&model.User{}).Count(&count).Error)
+	require.Zero(t, count)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/example", nil)
+	c.Request.RemoteAddr = "192.0.2.41:1234"
+	_, _, err := findOrCreateOAuthUser(c, &authFlowTestOAuthProvider{}, &oauth.OAuthUser{ProviderUserID: "new"}, nil, "")
+	require.ErrorAs(t, err, new(*OAuthRegistrationDisabledError))
+
+	require.NoError(t, model.UpdateOption(key, ""))
+	req := httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(payload))
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("X-Forwarded-For", "192.0.2.41")
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req)
+	require.Contains(t, rec.Body.String(), `"success":true`)
+	var user model.User
+	require.NoError(t, db.Where("username = ?", "guard-test").First(&user).Error)
+	require.NoError(t, model.UpdateOption(key, "192.0.2.41"))
+	existing, _, err := findOrCreateOAuthUser(c, &boundLoginOAuthProvider{userID: user.Id}, &oauth.OAuthUser{ProviderUserID: "existing"}, nil, "")
+	require.NoError(t, err)
+	require.Equal(t, user.Id, existing.Id)
+	model.RecordLoginLog(user.Id, user.Role, user.Username, "Login", "192.0.2.75", "login", nil, model.AuditOther{})
+
+	for _, handler := range []gin.HandlerFunc{GetAllUsers, SearchUsers} {
+		for _, restricted := range []bool{false, true} {
+			w := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(w)
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/user/?keyword=guard-test", nil)
+			ctx.Set("role", common.RoleRootUser)
+			ctx.Set("id", 999)
+			if restricted {
+				ctx.Set("use_access_token", true)
+				ctx.Set("access_token_scopes", []string{"user:read"})
+			}
+			handler(ctx)
+			require.Contains(t, w.Body.String(), `"username":"guard-test"`)
+			if restricted {
+				assert.NotContains(t, w.Body.String(), "192.0.2.")
+			} else {
+				assert.Contains(t, w.Body.String(), `"registration_ip":"192.0.2.41"`)
+				assert.Contains(t, w.Body.String(), `"last_login_ip":"192.0.2.75"`)
+			}
+		}
 	}
 }
 

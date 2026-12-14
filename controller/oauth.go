@@ -476,7 +476,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	}
 
 	// User doesn't exist, create new user if registration is enabled
-	if !common.RegisterEnabled {
+	if !common.RegisterEnabled || model.RegistrationIPBlocked(c.ClientIP()) {
 		return nil, nil, &OAuthRegistrationDisabledError{}
 	}
 
@@ -575,6 +575,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 		// Perform post-transaction tasks
 		user.FinalizeOAuthUserCreation(inviterId)
 	}
+	recordRegistration(c, user, "oauth")
 
 	return user, nil, nil
 }

@@ -33,6 +33,7 @@ import {
 } from '@/components/ui/form'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { getServerErrorSources } from '@/lib/server-error-message'
 
 import {
   SettingsForm,
@@ -44,11 +45,28 @@ import { SettingsSection } from '../components/settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 
+const INVALID_REGISTRATION_IP_BLACKLIST =
+  'Invalid registration IP blacklist. Enter IPv4 or IPv6 addresses separated by commas or whitespace.'
+const ipAddressSchema = z.union([z.ipv4(), z.ipv6()])
+
+function splitRegistrationIPs(value: string): string[] {
+  return value.split(/[,\s]+/u).filter(Boolean)
+}
+
 const basicAuthSchema = z.object({
   PasswordLoginEnabled: z.boolean(),
   PasswordRegisterEnabled: z.boolean(),
   EmailVerificationEnabled: z.boolean(),
   RegisterEnabled: z.boolean(),
+  RegistrationIPBlacklist: z
+    .string()
+    .refine(
+      (value) =>
+        splitRegistrationIPs(value).every(
+          (address) => ipAddressSchema.safeParse(address).success
+        ),
+      INVALID_REGISTRATION_IP_BLACKLIST
+    ),
   EmailDomainRestrictionEnabled: z.boolean(),
   EmailAliasRestrictionEnabled: z.boolean(),
   EmailDomainWhitelist: z.string(),
@@ -67,6 +85,9 @@ export function BasicAuthSection({ defaultValues }: BasicAuthSectionProps) {
   const formDefaults = useMemo<BasicAuthFormValues>(
     () => ({
       ...defaultValues,
+      RegistrationIPBlacklist: splitRegistrationIPs(
+        defaultValues.RegistrationIPBlacklist
+      ).join('\n'),
       EmailDomainWhitelist: defaultValues.EmailDomainWhitelist.split(',')
         .map((domain) => domain.trim())
         .filter(Boolean)
@@ -96,13 +117,35 @@ export function BasicAuthSection({ defaultValues }: BasicAuthSectionProps) {
         if (domains !== defaultValues.EmailDomainWhitelist) {
           updates.push({ key, value: domains })
         }
+      } else if (key === 'RegistrationIPBlacklist') {
+        const addresses = splitRegistrationIPs(data.RegistrationIPBlacklist)
+        if (addresses.join('\n') !== formDefaults.RegistrationIPBlacklist) {
+          updates.push({ key, value: addresses.join(',') })
+        }
       } else if (value !== defaultValues[key as keyof typeof defaultValues]) {
         updates.push({ key, value })
       }
     })
 
     for (const update of updates) {
-      await updateOption.mutateAsync(update)
+      try {
+        await updateOption.mutateAsync(update)
+      } catch (error) {
+        if (
+          update.key === 'RegistrationIPBlacklist' &&
+          getServerErrorSources(error).some(
+            (source) =>
+              source.message_key === INVALID_REGISTRATION_IP_BLACKLIST ||
+              source.message === INVALID_REGISTRATION_IP_BLACKLIST
+          )
+        ) {
+          form.setError('RegistrationIPBlacklist', {
+            type: 'server',
+            message: INVALID_REGISTRATION_IP_BLACKLIST,
+          })
+        }
+        return
+      }
     }
   }
 
@@ -256,6 +299,34 @@ export function BasicAuthSection({ defaultValues }: BasicAuthSectionProps) {
                 <FormDescription>
                   {t(
                     'One domain per line (only used when domain restriction is enabled)'
+                  )}
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='RegistrationIPBlacklist'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Registration IP blacklist')}</FormLabel>
+                <FormControl>
+                  <Textarea
+                    placeholder={'192.0.2.10\n2001:db8::10'}
+                    rows={4}
+                    autoCapitalize='none'
+                    spellCheck={false}
+                    {...field}
+                  />
+                </FormControl>
+                <FormDescription>
+                  {t(
+                    'Enter individual IPv4 or IPv6 addresses separated by commas or whitespace. Leave blank to clear the list.'
+                  )}{' '}
+                  {t(
+                    'Listed addresses are blocked from new registrations and registration verification codes. Existing accounts can still sign in.'
                   )}
                 </FormDescription>
                 <FormMessage />
