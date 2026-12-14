@@ -32,7 +32,12 @@ import {
   type ViewMode,
 } from '../constants'
 import { filterAndSortModels, extractAllTags } from '../lib/filters'
-import type { ModelOrder, PricingCurrency, PricingModel, TokenUnit } from '../types'
+import type {
+  ModelOrder,
+  PricingCurrency,
+  PricingModel,
+  TokenUnit,
+} from '../types'
 
 type FilterState = {
   search?: string

@@ -34,6 +34,7 @@ function toolbarProps(): PricingToolbarProps {
     totalCount: 2,
     sortBy: 'name',
     tokenUnit: 'M',
+    currency: 'USD',
     showRechargePrice: false,
     viewMode: 'card',
     quotaTypeFilter: 'all',
@@ -43,6 +44,7 @@ function toolbarProps(): PricingToolbarProps {
     tagFilter: 'all',
     onSortChange: vi.fn(),
     onTokenUnitChange: vi.fn(),
+    onCurrencyChange: vi.fn(),
     onRechargePriceChange: vi.fn(),
     onViewModeChange: vi.fn(),
     onQuotaTypeChange: vi.fn(),
@@ -333,6 +335,23 @@ describe('pricing controls', () => {
       'aria-pressed',
       'false'
     )
+  })
+
+  it('keeps the selected currency when switching to a model order sort', async () => {
+    const props = toolbarProps()
+    const user = userEvent.setup()
+    const { rerender } = render(<PricingToolbar {...props} />)
+    const cny = screen.getByRole('button', { name: '¥ CNY' })
+    await user.click(cny)
+    expect(props.onCurrencyChange).toHaveBeenCalledWith('CNY')
+    rerender(<PricingToolbar {...props} currency='CNY' />)
+
+    await user.click(screen.getByRole('button', { name: 'Name' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Most requests' }))
+    expect(props.onSortChange).toHaveBeenCalledWith('requests')
+    rerender(<PricingToolbar {...props} currency='CNY' sortBy='requests' />)
+
+    expect(cny).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('switches to table view with the keyboard and exposes the selected view', async () => {

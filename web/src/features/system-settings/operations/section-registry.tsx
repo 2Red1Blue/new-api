@@ -37,7 +37,9 @@ const OPERATIONS_SECTIONS = [
           DemoSiteEnabled: settings.DemoSiteEnabled,
           SelfUseModeEnabled: settings.SelfUseModeEnabled,
           'general_setting.ignore_cached_tokens_after_affinity_switch':
-            settings['general_setting.ignore_cached_tokens_after_affinity_switch'],
+            settings[
+              'general_setting.ignore_cached_tokens_after_affinity_switch'
+            ],
         }}
       />
     ),

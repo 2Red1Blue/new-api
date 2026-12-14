@@ -254,8 +254,10 @@ describe('body passthrough quick option', () => {
           JSON.parse(payload.setting ?? '{}').pass_through_body_enabled
         ).toBe(enabled === true)
         expect(
-          transformChannelToFormDefaults({ ...channel, ...payload })
-            .pass_through_body_enabled
+          transformChannelToFormDefaults({
+            ...channel,
+            setting: payload.setting,
+          }).pass_through_body_enabled
         ).toBe(enabled === true)
       }
     }
@@ -390,8 +392,10 @@ describe("don't charge failures without output quick option", () => {
         const setting = JSON.parse(payload.setting ?? '{}')
         expect(setting.no_charge_empty_failure).toBe(enabled ? true : undefined)
         expect(
-          transformChannelToFormDefaults({ ...channel, ...payload })
-            .no_charge_empty_failure
+          transformChannelToFormDefaults({
+            ...channel,
+            setting: payload.setting,
+          }).no_charge_empty_failure
         ).toBe(enabled)
       }
     }

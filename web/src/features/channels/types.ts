@@ -495,7 +495,10 @@ export interface FetchUpstreamGroupRatiosPreviewParams {
   upstream_password?: string
 }
 
-export type UpdateChannelRequest = Omit<Partial<Channel>, 'upstream_profile'> & {
+export type UpdateChannelRequest = Omit<
+  Partial<Channel>,
+  'upstream_profile'
+> & {
   upstream_profile?: ChannelUpstreamProfilePayload
   key_mode?: 'append' | 'replace'
 }

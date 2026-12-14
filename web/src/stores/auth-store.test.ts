@@ -1,65 +1,50 @@
-import assert from 'node:assert/strict'
-import { beforeEach, describe, test } from 'node:test'
+/*
+Copyright (C) 2023-2026 QuantumNous
 
-class LocalStorageMock {
-  private store = new Map<string, string>()
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
 
-  clear() {
-    this.store.clear()
-  }
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
 
-  getItem(key: string) {
-    return this.store.get(key) ?? null
-  }
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-  removeItem(key: string) {
-    this.store.delete(key)
-  }
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
-  setItem(key: string, value: string) {
-    this.store.set(key, value)
-  }
-}
+import { useAuthStore } from './auth-store'
 
-const localStorage = new LocalStorageMock()
+const user = { id: 42, username: 'qianshan', role: 100 }
 
-Object.defineProperty(globalThis, 'window', {
-  value: { localStorage },
-  configurable: true,
-})
-
-const { useAuthStore } = await import('./auth-store')
-
-describe('auth-store', () => {
+describe('auth store', () => {
   beforeEach(() => {
-    localStorage.clear()
-    useAuthStore.getState().auth.reset()
+    localStorage.removeItem('user')
+    localStorage.removeItem('uid')
   })
 
-  test('setUser persists both user payload and uid header source', () => {
-    useAuthStore.getState().auth.setUser({
-      id: 42,
-      username: 'qianshan',
-      role: 100,
-    })
-
-    assert.equal(localStorage.getItem('uid'), '42')
-
-    const savedUser = localStorage.getItem('user')
-    assert.notEqual(savedUser, null)
-    assert.equal(JSON.parse(savedUser as string).username, 'qianshan')
+  afterEach(() => {
+    useAuthStore.getState().auth.reset('idle')
   })
 
-  test('reset clears both user payload and uid header source', () => {
-    useAuthStore.getState().auth.setUser({
-      id: 42,
-      username: 'qianshan',
-      role: 100,
-    })
+  test('setting the user keeps the account data in memory', () => {
+    useAuthStore.getState().auth.setUser(user)
+
+    expect(useAuthStore.getState().auth.user).toEqual(user)
+    expect(localStorage.getItem('user')).toBeNull()
+    expect(localStorage.getItem('uid')).toBeNull()
+  })
+
+  test('reset clears the current user', () => {
+    useAuthStore.getState().auth.setUser(user)
 
     useAuthStore.getState().auth.reset()
 
-    assert.equal(localStorage.getItem('user'), null)
-    assert.equal(localStorage.getItem('uid'), null)
+    expect(useAuthStore.getState().auth.user).toBeNull()
   })
 })

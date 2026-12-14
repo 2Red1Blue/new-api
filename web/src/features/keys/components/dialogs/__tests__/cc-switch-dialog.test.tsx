@@ -23,6 +23,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CCSwitchDialog } from '../cc-switch-dialog'
 
+const TOKEN_GROUP = 'default'
+const USER_MODELS_QUERY_KEY = ['user-models-ccswitch', TOKEN_GROUP]
+
 let queryClient: QueryClient
 
 beforeEach(() => {
@@ -36,13 +39,18 @@ afterEach(() => {
 })
 
 function renderDialog(models = ['gpt-5.4', 'claude-sonnet-4-6']) {
-  queryClient.setQueryData(['user-models-ccswitch'], {
+  queryClient.setQueryData(USER_MODELS_QUERY_KEY, {
     success: true,
     data: models,
   })
   render(
     <QueryClientProvider client={queryClient}>
-      <CCSwitchDialog open onOpenChange={vi.fn()} tokenKey='test-only' />
+      <CCSwitchDialog
+        open
+        onOpenChange={vi.fn()}
+        tokenKey='test-only'
+        tokenGroup={TOKEN_GROUP}
+      />
     </QueryClientProvider>
   )
 }
@@ -104,7 +112,7 @@ describe('CC Switch model selection', () => {
 
     expect(await screen.findByText('No models found')).toBeVisible()
     await act(async () => {
-      queryClient.setQueryData(['user-models-ccswitch'], {
+      queryClient.setQueryData(USER_MODELS_QUERY_KEY, {
         success: true,
         data: ['gpt-5.4'],
       })

@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, expect, test } from 'vitest'
 
 import { CHANNEL_FORM_DEFAULT_VALUES, channelFormSchema } from '../channel-form'
 
@@ -38,7 +37,7 @@ describe('channel upstream RPM setting', () => {
       validChannelForm({ upstream_rpm_limit: 0 })
     )
 
-    assert.equal(result.success, true)
+    expect(result.success).toBe(true)
   })
 
   test('rejects negative and fractional limits', () => {
@@ -49,7 +48,7 @@ describe('channel upstream RPM setting', () => {
       validChannelForm({ upstream_rpm_limit: 1.5 })
     )
 
-    assert.equal(negativeResult.success, false)
-    assert.equal(fractionalResult.success, false)
+    expect(negativeResult.success).toBe(false)
+    expect(fractionalResult.success).toBe(false)
   })
 })

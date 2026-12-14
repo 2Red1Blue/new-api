@@ -273,8 +273,13 @@ func NotifyChannelInsufficientBalance(ctx UpstreamInsufficientNotificationContex
 	if !shouldNotify {
 		return
 	}
-	subject, content := buildInsufficientBalanceEmail(profile, ctx)
-	NotifyRootUser(fmt.Sprintf("%s_%d_%s", dto.NotifyTypeChannelUpdate, ctx.ChannelError.ChannelId, model.KeyFingerprint(ctx.ChannelError.UsingKey)), subject, content)
+	notifyType := fmt.Sprintf("%s_%d_%s", dto.NotifyTypeChannelUpdate, ctx.ChannelError.ChannelId, model.KeyFingerprint(ctx.ChannelError.UsingKey))
+	// Account details in a top-up notice are for the root user only.
+	notifyAdmins(notifyType, func(role int, setting dto.UserSetting) bool {
+		return role == common.RoleRootUser && (setting.ChannelNotifyEnabled == nil || *setting.ChannelNotifyEnabled)
+	}, func(_ string) (string, string) {
+		return buildInsufficientBalanceEmail(profile, ctx)
+	})
 }
 
 func IsInsufficientBalanceError(channelId int, usingKey string, message string) (string, bool) {
