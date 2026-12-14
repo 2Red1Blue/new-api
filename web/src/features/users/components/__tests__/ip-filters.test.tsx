@@ -116,10 +116,10 @@ async function renderUsers(
 function lastSearchRequest(
   get: Awaited<ReturnType<typeof renderUsers>>['get']
 ) {
-  const url = get.mock.calls
-    .map(([url]) => url)
-    .filter((url) => url.startsWith('/api/user/search?'))
-    .at(-1)
+  const request = [...get.mock.calls]
+    .reverse()
+    .find(([url]) => url.startsWith('/api/user/search?'))
+  const url = request?.[0]
   return url
     ? Object.fromEntries(new URLSearchParams(url.split('?')[1]))
     : undefined
