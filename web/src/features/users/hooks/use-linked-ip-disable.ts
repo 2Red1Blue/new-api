@@ -124,8 +124,9 @@ export function useLinkedIPDisable() {
       !task.data ||
       !isFinished(task.data) ||
       refreshedTask.current === task.data.task_id
-    )
+    ) {
       return
+    }
 
     refreshedTask.current = task.data.task_id
     void queryClient.invalidateQueries({ queryKey: ['users'] })
