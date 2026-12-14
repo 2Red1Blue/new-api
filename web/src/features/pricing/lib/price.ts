@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   formatBillingCurrencyFromUSD,
-  formatCurrencyFromUSD,
   type CurrencyFormatOptions,
 } from '@/lib/currency'
 
@@ -154,14 +153,9 @@ function formatPricingCurrencyFromUSD(
   currency?: PricingCurrency,
   showCurrencySymbol = true
 ): string {
-  const formatOptions = { ...options, showSymbol: showCurrencySymbol }
-  if (!currency) {
-    return formatCurrencyFromUSD(amountUSD, formatOptions)
-  }
-
   return formatBillingCurrencyFromUSD(
     amountUSD,
-    formatOptions,
+    { ...options, showSymbol: showCurrencySymbol },
     currency,
     Math.max(usdExchangeRate || 1, 0.001)
   )

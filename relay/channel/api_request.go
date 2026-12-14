@@ -1,7 +1,6 @@
 package channel
 
 import (
-	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"

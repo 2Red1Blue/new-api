@@ -7649,6 +7649,7 @@
     "View your topup transaction records and payment history": "View your topup transaction records and payment history",
     "View your usage logs, statistics, tasks, and audit logs.": "View your usage logs, statistics, tasks, and audit logs.",
     "Viewed channel key {{name}} (ID: {{id}})": "Viewed channel key {{name}} (ID: {{id}})",
+    "Viewed upstream password for channel {{id}}": "Viewed upstream password for channel {{id}}",
     "Violation Code": "Violation Code",
     "Violation deduction amount": "Violation deduction amount",
     "Violation Fee": "Violation Fee",

@@ -1054,7 +1054,7 @@ func GetChannelUpstreamPassword(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	model.RecordLog(c.GetInt("id"), model.LogTypeSystem, fmt.Sprintf("查看渠道上游密码 (渠道ID: %d)", channelId))
+	model.RecordLog(c.GetInt("id"), model.LogTypeSystem, common.NewMessage("Viewed upstream password for channel {{id}}", map[string]any{"id": channelId}))
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
