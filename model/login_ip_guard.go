@@ -175,6 +175,7 @@ func loadLoginIPs(policy loginIPPolicy, now int64) error {
 	}
 	loginIPs.recent, loginIPs.policy, loginIPs.lastSweep = recent, policy, now
 	loginIPs.blocked.Store(&blocks)
+	linkedIPRevision.Add(1)
 	return nil
 }
 
@@ -241,6 +242,7 @@ func AdmitLoginIP(clientIP string, userID int) (bool, error) {
 	blocks := maps.Clone(*loginIPs.blocked.Load())
 	blocks[ip] = block
 	loginIPs.blocked.Store(&blocks)
+	linkedIPRevision.Add(1)
 	delete(loginIPs.recent, ip)
 	return true, nil
 }
@@ -272,6 +274,7 @@ func UnblockLoginIP(raw string) error {
 	delete(blocks, ip)
 	delete(loginIPs.recent, ip)
 	loginIPs.blocked.Store(&blocks)
+	linkedIPRevision.Add(1)
 	BumpSyncTopic(SyncTopicLoginIPBlocks)
 	return nil
 }

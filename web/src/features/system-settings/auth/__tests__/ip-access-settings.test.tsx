@@ -348,3 +348,126 @@ it('finds the requested IP in a long list without submitting policy settings', a
   ).toBeVisible()
   expect(put).not.toHaveBeenCalled()
 })
+
+const accountLinkageLabel = 'Disable accounts linked to blocked IPs'
+const accountLinkageConfirmTitle = 'Enable account disabling for blocked IPs?'
+
+it('starts with linkage disabled and cancels a combined draft without saving', async () => {
+  const user = userEvent.setup()
+  const { put, field, save } = await renderSettings()
+  const toggle = screen.getByRole('switch', { name: accountLinkageLabel })
+  expect(toggle).not.toBeChecked()
+
+  await user.type(field, '192.0.2.4')
+  await user.click(toggle)
+  await user.click(save)
+
+  const confirmation = await screen.findByRole('alertdialog', {
+    name: accountLinkageConfirmTitle,
+  })
+  expect(confirmation).toHaveTextContent(
+    /never successfully topped up since registration/
+  )
+  expect(confirmation).toHaveTextContent(
+    /online payments, redemption codes, and credit added by an administrator/
+  )
+  expect(confirmation).toHaveTextContent(
+    /Failed or incomplete top-ups do not count/
+  )
+  expect(put).not.toHaveBeenCalled()
+
+  await user.click(within(confirmation).getByRole('button', { name: 'Cancel' }))
+
+  expect(toggle).not.toBeChecked()
+  expect(field).toHaveValue('192.0.2.4')
+  expect(put).not.toHaveBeenCalled()
+})
+
+it('saves a confirmed enablement after the IP window, threshold and blacklist', async () => {
+  const user = userEvent.setup()
+  const { put, field, save } = await renderSettings()
+  await user.type(field, '192.0.2.4')
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: 'Login IP window (hours)' }),
+    {
+      target: { value: '48' },
+    }
+  )
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: 'Login IP account limit' }),
+    {
+      target: { value: '3' },
+    }
+  )
+  await user.click(screen.getByRole('switch', { name: accountLinkageLabel }))
+  await user.click(save)
+
+  const confirmation = await screen.findByRole('alertdialog', {
+    name: accountLinkageConfirmTitle,
+  })
+  await user.click(
+    within(confirmation).getByRole('button', {
+      name: 'Enable and disable matching accounts',
+    })
+  )
+
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(4))
+  expect(put.mock.calls.map(([, request]) => request)).toEqual([
+    { key: 'LoginIPWindowHours', value: 48 },
+    { key: 'LoginIPUserLimit', value: 3 },
+    { key: 'RegistrationIPBlacklist', value: '192.0.2.4' },
+    { key: 'DisableUsersOnIPBlockEnabled', value: true },
+  ])
+})
+
+it('saves turning off the linkage before the IP policy changes', async () => {
+  const user = userEvent.setup()
+  const { put, field, save } = await renderSettings([
+    { key: 'DisableUsersOnIPBlockEnabled', value: 'true' },
+  ])
+  const toggle = screen.getByRole('switch', { name: accountLinkageLabel })
+  expect(toggle).toBeChecked()
+  await user.type(field, '192.0.2.4')
+  fireEvent.change(
+    screen.getByRole('spinbutton', { name: 'Login IP account limit' }),
+    {
+      target: { value: '3' },
+    }
+  )
+  await user.click(toggle)
+  await user.click(save)
+
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(3))
+  expect(put.mock.calls.map(([, request]) => request)).toEqual([
+    { key: 'DisableUsersOnIPBlockEnabled', value: false },
+    { key: 'LoginIPUserLimit', value: 3 },
+    { key: 'RegistrationIPBlacklist', value: '192.0.2.4' },
+  ])
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+})
+
+it('does not enable the linkage if a preceding IP setting fails', async () => {
+  const user = userEvent.setup()
+  const { put, field, save } = await renderSettings()
+  put.mockResolvedValue({
+    data: { success: false, message_key: invalidMessage },
+  })
+  await user.type(field, '192.0.2.4')
+  await user.click(screen.getByRole('switch', { name: accountLinkageLabel }))
+  await user.click(save)
+
+  const confirmation = await screen.findByRole('alertdialog', {
+    name: accountLinkageConfirmTitle,
+  })
+  await user.click(
+    within(confirmation).getByRole('button', {
+      name: 'Enable and disable matching accounts',
+    })
+  )
+
+  await waitFor(() => expect(field).toBeInvalid())
+  expect(put).toHaveBeenCalledExactlyOnceWith('/api/option/', {
+    key: 'RegistrationIPBlacklist',
+    value: '192.0.2.4',
+  })
+})

@@ -209,6 +209,7 @@ export type AuthSettings = {
   EmailVerificationEnabled: boolean
   RegisterEnabled: boolean
   RegistrationIPBlacklist: string
+  DisableUsersOnIPBlockEnabled: boolean
   LoginIPUserLimit: number
   LoginIPWindowHours: number
   LoginIPAutoBlocks: string

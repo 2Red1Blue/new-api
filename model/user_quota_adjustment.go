@@ -59,7 +59,13 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int) (*UserQuo
 		// An unchanged override is a successful operation, including on MySQL
 		// configurations that count only changed rows in RowsAffected.
 		if after != user.Quota {
-			result := tx.Model(&User{}).Where("id = ?", userID).Update("quota", after)
+			// Publish positive manual credit atomically with the balance. The
+			// separate audit store can lag this transaction or be unavailable.
+			changes := map[string]any{"quota": after}
+			if after > user.Quota {
+				changes["manual_credit_received"] = true
+			}
+			result := tx.Model(&User{}).Where("id = ?", userID).Updates(changes)
 			if result.Error != nil {
 				return result.Error
 			}

@@ -37,6 +37,7 @@ const AUTH_SECTIONS = [
           EmailVerificationEnabled: settings.EmailVerificationEnabled,
           RegisterEnabled: settings.RegisterEnabled,
           RegistrationIPBlacklist: settings.RegistrationIPBlacklist,
+          DisableUsersOnIPBlockEnabled: settings.DisableUsersOnIPBlockEnabled,
           LoginIPUserLimit: settings.LoginIPUserLimit,
           LoginIPWindowHours: settings.LoginIPWindowHours,
           EmailDomainRestrictionEnabled: settings.EmailDomainRestrictionEnabled,

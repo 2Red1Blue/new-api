@@ -41,6 +41,7 @@ export const basicAuthSchema = z.object({
   EmailDomainRestrictionEnabled: z.boolean(),
   EmailAliasRestrictionEnabled: z.boolean(),
   EmailDomainWhitelist: z.string(),
+  DisableUsersOnIPBlockEnabled: z.boolean(),
   LoginIPWindowHours: z
     .number({ error: ipAccessFieldErrors.LoginIPWindowHours })
     .int(ipAccessFieldErrors.LoginIPWindowHours)

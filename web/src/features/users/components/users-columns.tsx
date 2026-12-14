@@ -156,7 +156,10 @@ export function useUsersColumns(): ColumnDef<User>[] {
                 </div>
               )}
               {blockedLoginIPs && blockedLoginIPs.length > 0 && (
-                <BlockedLoginIPsDialog entries={blockedLoginIPs} />
+                <BlockedLoginIPsDialog
+                  user={row.original}
+                  entries={blockedLoginIPs}
+                />
               )}
             </div>
           )

@@ -30,6 +30,7 @@ const defaultAuthSettings: AuthSettings = {
   EmailVerificationEnabled: false,
   RegisterEnabled: true,
   RegistrationIPBlacklist: '',
+  DisableUsersOnIPBlockEnabled: false,
   LoginIPUserLimit: 5,
   LoginIPWindowHours: 720,
   LoginIPAutoBlocks: '[]',

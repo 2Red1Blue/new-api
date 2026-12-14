@@ -77,6 +77,7 @@ func InitOptionMap() {
 	common.OptionMap["TurnstileCheckEnabled"] = strconv.FormatBool(common.TurnstileCheckEnabled)
 	common.OptionMap["RegisterEnabled"] = strconv.FormatBool(common.RegisterEnabled)
 	common.OptionMap[manualIPBlacklistKey] = ""
+	common.OptionMap[DisableUsersOnIPBlockKey] = "false"
 	manualIPBlacklist = nil
 	common.OptionMap[LoginIPUserLimitKey] = strconv.Itoa(defaultLoginIPLimit)
 	common.OptionMap[LoginIPWindowHoursKey] = strconv.Itoa(defaultLoginIPHours)
@@ -283,6 +284,11 @@ func SyncOptions(frequency int) {
 
 func validateOptionValue(key string, value string) error {
 	switch key {
+	case DisableUsersOnIPBlockKey:
+		if value != "true" && value != "false" {
+			return common.NewMessage("Invalid parameters")
+		}
+		return nil
 	case LoginIPAutoBlocksKey, LoginIPUnblockKey:
 		return common.NewMessage("Automatic IP block information is read-only.")
 	case LoginIPUserLimitKey, LoginIPWindowHoursKey:
@@ -343,7 +349,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == manualIPBlacklistKey || key == LoginIPUserLimitKey || key == LoginIPWindowHoursKey {
+	if key == manualIPBlacklistKey || key == DisableUsersOnIPBlockKey || key == LoginIPUserLimitKey || key == LoginIPWindowHoursKey {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
@@ -468,6 +474,9 @@ func updateOptionMap(key string, value string) (err error) {
 			return err
 		}
 		manualIPBlacklist = blocked
+	}
+	if (key == DisableUsersOnIPBlockKey || key == manualIPBlacklistKey) && common.OptionMap[key] != value {
+		linkedIPRevision.Add(1)
 	}
 	common.OptionMap[key] = value
 

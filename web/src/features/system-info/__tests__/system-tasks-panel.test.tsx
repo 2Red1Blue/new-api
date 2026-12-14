@@ -133,6 +133,35 @@ it('keeps filters available and disables cleanup when history is empty', async (
   client.clear()
 })
 
+it('recognizes the task that disables unfunded accounts linked to blocked IPs', async () => {
+  vi.spyOn(api, 'get').mockImplementation(
+    async (_url, config?: ApiRequestConfig) => ({
+      data: {
+        success: true,
+        data:
+          config?.params?.scope === 'active'
+            ? []
+            : [{ ...task, type: 'linked_ip_disable' }],
+        total: config?.params?.scope === 'active' ? 0 : 1,
+      },
+    })
+  )
+  const client = renderPanel()
+  const label = 'Disable unfunded accounts linked to blocked IPs'
+
+  expect(
+    await screen.findByRole('cell', {
+      name: /Disable unfunded accounts linked to blocked IPs/,
+    })
+  ).toBeVisible()
+  expect(
+    within(screen.getByRole('combobox', { name: 'Type' })).getByRole('option', {
+      name: label,
+    })
+  ).toHaveValue('linked_ip_disable')
+  client.clear()
+})
+
 it('requires confirmation and cleans all matching history pages using the selected filters', async () => {
   vi.spyOn(api, 'get').mockImplementation(
     async (_url, config?: ApiRequestConfig) => ({

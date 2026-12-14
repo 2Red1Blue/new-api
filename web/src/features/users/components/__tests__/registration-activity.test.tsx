@@ -206,8 +206,14 @@ it.each([false, true])(
 
     const detail = screen.getByRole('dialog', { name: 'Blocked login IPs' })
     expect(detail).toHaveAccessibleDescription(
-      /account can still be used from other IP addresses if it is enabled/
+      /An enabled account can still use other IP addresses/
     )
+    expect(within(detail).getByText('Enabled')).toBeVisible()
+    expect(
+      within(detail).getByText(
+        /no successful top-up since registration and a successful sign-in/
+      )
+    ).toBeVisible()
     const history = within(detail).getByRole('region', {
       name: 'Blocked login IPs',
     })
@@ -232,6 +238,27 @@ it.each([false, true])(
     expect(trigger).toHaveFocus()
   }
 )
+
+it('shows the current disabled status and explains that it applies across IPs', async () => {
+  const user = userEvent.setup()
+  await renderUsers('/users/', false, {
+    row: {
+      status: 2,
+      blocked_login_ips: [{ ip: '198.51.100.15', last_login_at: 1778000000 }],
+    },
+  })
+  await user.click(
+    screen.getByRole('button', { name: 'Blocked login IPs (1)' })
+  )
+
+  const detail = await screen.findByRole('dialog', {
+    name: 'Blocked login IPs',
+  })
+  expect(within(detail).getByText('Disabled')).toBeVisible()
+  expect(detail).toHaveAccessibleDescription(
+    /A disabled account cannot access the service from any IP address/
+  )
+})
 
 it('links root users to IP blacklist settings from the page actions', async () => {
   await renderUsers('/users/', false, { viewerRole: 100 })

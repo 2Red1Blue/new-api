@@ -17,10 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   Form,
   FormControl,
@@ -60,6 +61,9 @@ type BasicAuthSectionProps = {
 export function BasicAuthSection(props: BasicAuthSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const [pendingEnablement, setPendingEnablement] =
+    useState<BasicAuthFormValues | null>(null)
+  const [isSavingConfirmed, setIsSavingConfirmed] = useState(false)
 
   const formDefaults = useMemo<BasicAuthFormValues>(
     () => ({
@@ -82,10 +86,12 @@ export function BasicAuthSection(props: BasicAuthSectionProps) {
 
   useResetForm(form, formDefaults)
 
-  const isSaving = form.formState.isSubmitting || updateOption.isPending
+  const isSaving =
+    form.formState.isSubmitting || updateOption.isPending || isSavingConfirmed
 
-  const onSubmit = async (data: BasicAuthFormValues) => {
+  const saveSettings = async (data: BasicAuthFormValues) => {
     const {
+      DisableUsersOnIPBlockEnabled,
       LoginIPUserLimit,
       LoginIPWindowHours,
       RegistrationIPBlacklist,
@@ -100,7 +106,10 @@ export function BasicAuthSection(props: BasicAuthSectionProps) {
     const ipPolicyValues = relaxesActiveLimit
       ? { LoginIPUserLimit, LoginIPWindowHours }
       : { LoginIPWindowHours, LoginIPUserLimit }
-    const nextValues: BasicAuthFormValues = {
+    // Stop applying the policy before editing IP settings. Start applying it
+    // after the operator's full IP policy has been saved successfully.
+    const linkageOption = { DisableUsersOnIPBlockEnabled }
+    const otherSettings = {
       ...otherValues,
       EmailDomainWhitelist: data.EmailDomainWhitelist.split('\n')
         .map((domain) => domain.trim())
@@ -111,6 +120,9 @@ export function BasicAuthSection(props: BasicAuthSectionProps) {
         ','
       ),
     }
+    const nextValues: BasicAuthFormValues = DisableUsersOnIPBlockEnabled
+      ? { ...otherSettings, ...linkageOption }
+      : { ...linkageOption, ...otherSettings }
     const previousValues: BasicAuthFormValues = {
       ...props.defaultValues,
       RegistrationIPBlacklist: splitIPBlacklist(
@@ -142,12 +154,38 @@ export function BasicAuthSection(props: BasicAuthSectionProps) {
     }
   }
 
+  const submitSettings = form.handleSubmit(async (data) => {
+    if (isSavingConfirmed || updateOption.isPending || pendingEnablement) return
+
+    if (
+      data.DisableUsersOnIPBlockEnabled &&
+      !props.defaultValues.DisableUsersOnIPBlockEnabled
+    ) {
+      setPendingEnablement(data)
+      return
+    }
+
+    await saveSettings(data)
+  })
+
+  const confirmEnablement = async () => {
+    if (!pendingEnablement || isSavingConfirmed) return
+
+    setPendingEnablement(null)
+    setIsSavingConfirmed(true)
+    try {
+      await saveSettings(pendingEnablement)
+    } finally {
+      setIsSavingConfirmed(false)
+    }
+  }
+
   return (
     <SettingsSection title={t('Basic Authentication')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={submitSettings}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
+            onSave={submitSettings}
             isSaving={isSaving}
           />
           <FormField
@@ -302,6 +340,43 @@ export function BasicAuthSection(props: BasicAuthSectionProps) {
           <IPAccessSettings />
         </SettingsForm>
       </Form>
+      <ConfirmDialog
+        open={pendingEnablement !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingEnablement(null)
+            form.resetField('DisableUsersOnIPBlockEnabled')
+          }
+        }}
+        title={t('Enable account disabling for blocked IPs?')}
+        desc={
+          <div className='space-y-2'>
+            <p>
+              {t(
+                'Enabling this setting schedules a task to disable matching ordinary accounts. Disabled accounts lose access from every IP address.'
+              )}
+            </p>
+            <p>
+              {t(
+                'The policy applies to ordinary accounts that have never successfully topped up since registration and have successfully signed in from a currently blocked IP address. This includes manual and automatic IP blocks, including new blocks.'
+              )}
+            </p>
+            <p>
+              {t(
+                'Successful top-ups include online payments, redemption codes, and credit added by an administrator. Failed or incomplete top-ups do not count.'
+              )}
+            </p>
+            <p>
+              {t(
+                'Administrators are exempt. Re-enabling accounts requires a separate action, even after unblocking the IP or turning off this setting.'
+              )}
+            </p>
+          </div>
+        }
+        confirmText={t('Enable and disable matching accounts')}
+        destructive
+        handleConfirm={() => void confirmEnablement()}
+      />
       <AutomaticallyBlockedIPs
         autoBlocks={props.autoBlocks}
         isSaving={isSaving}

@@ -262,6 +262,7 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			require.Contains(t, recorder.Body.String(), `"success":true`)
 			require.NoError(t, db.First(&user, user.Id).Error)
 			assert.Equal(t, tc.wantQuota, user.Quota)
+			assert.Equal(t, tc.wantQuota > 1000, user.ManualCreditReceived)
 
 			logs, total, err := model.GetAllLogs(model.LogFilter{Type: model.LogTypeTopup}, 0, 20)
 			require.NoError(t, err)
@@ -723,4 +724,95 @@ func TestUpdateUserSettingKeepsWhatTheRequestLeavesOut(t *testing.T) {
 			assert.Equal(t, tc.want, user.GetSetting())
 		})
 	}
+}
+
+func TestBlockedIPDisablesOnlyUnfundedAccounts(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.LinkedIPDisable{}, &model.LoginIPBlock{}, &model.Option{}, &model.SystemTask{}, &model.TopUp{}, &model.SubscriptionOrder{}, &model.Redemption{}, &model.Token{}))
+	configureEmailDelivery(t, map[string]string{})
+	server := miniredis.RunT(t)
+	oldRDB := common.RDB
+	common.RDB = redis.NewClient(&redis.Options{Addr: server.Addr(), MaxRetries: -1})
+	common.RedisEnabled = true
+	t.Cleanup(func() {
+		require.NoError(t, model.UpdateOption("RegistrationIPBlacklist", ""))
+		model.StopLoginIPGuard()
+		_ = common.RDB.Close()
+		common.RDB = oldRDB
+	})
+	now := time.Now().Unix()
+	const ip = "192.0.2.58"
+	people := make([]model.User, 7)
+	for i := range people {
+		name := fmt.Sprintf("linked-%d", i)
+		people[i] = model.User{Username: name, Role: common.RoleCommonUser, AffCode: name, Status: common.UserStatusEnabled, CreatedAt: now - 100, Quota: 250000, AuthVersion: 1, Group: "default"}
+	}
+	people[3].Role = common.RoleAdminUser
+	people[4].Role = common.RoleRootUser
+	require.NoError(t, db.Create(&people).Error)
+	for i, user := range people {
+		require.NoError(t, model.LOG_DB.Create(&model.AuditLog{
+			UserId: user.Id, EventId: user.Username, Category: model.AuditCategoryLogin, Action: "login", Success: i != 5, ActorRole: user.Role, CreatedAt: now - 10, Ip: ip,
+		}).Error)
+	}
+	require.NoError(t, db.Create(&model.TopUp{UserId: people[0].Id, Status: "pending", Amount: 20, TradeNo: "pending-order", CreateTime: now - 1}).Error)
+	require.NoError(t, db.Create(&model.TopUp{UserId: people[1].Id, Status: common.TopUpStatusSuccess, Amount: 20, TradeNo: "paid-order", CompleteTime: now - 1}).Error)
+	require.NoError(t, db.Create(&model.Redemption{UsedUserId: people[2].Id, Quota: 100, Status: common.RedemptionCodeStatusUsed, RedeemedTime: now - 1}).Error)
+	// No separate log has arrived yet. Spending the full credit does not
+	// revoke the protection established by the committed adjustment.
+	_, err := model.AdjustUserQuota(people[6].Id, common.RoleRootUser, "add", 100)
+	require.NoError(t, err)
+	_, err = model.AdjustUserQuota(people[6].Id, common.RoleRootUser, "override", 0)
+	require.NoError(t, err)
+	target := people[0]
+	bundle, err := service.CreateLoginSession(target.Id, "password", "198.51.100.1", "test")
+	require.NoError(t, err)
+	identity, err := service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	token := model.Token{UserId: target.Id, Key: common.GetRandomString(48), Status: common.TokenStatusEnabled, UnlimitedQuota: true, ExpiredTime: -1}
+	require.NoError(t, db.Create(&token).Error)
+	engine := gin.New()
+	engine.Use(middleware.IPBlacklist())
+	engine.GET("/v1/models", middleware.TokenAuthReadOnly(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	checkKey := func() int {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+		req.RemoteAddr = "198.51.100.1:1234"
+		req.Header.Set("Authorization", "Bearer sk-"+token.Key)
+		engine.ServeHTTP(w, req)
+		return w.Code
+	}
+	require.NoError(t, model.UpdateOption("RegistrationIPBlacklist", ip))
+	require.False(t, model.LinkedIPDisableDue())
+	require.Equal(t, http.StatusNoContent, checkKey())
+	require.NoError(t, model.UpdateOption(model.DisableUsersOnIPBlockKey, "true"))
+	require.True(t, model.LinkedIPDisableDue())
+	result, err := model.RunLinkedIPDisable(t.Context(), "linked-test")
+	require.NoError(t, err)
+	require.Equal(t, 1, result.Disabled)
+	require.Equal(t, 3, result.Recharged)
+	require.EqualValues(t, 1, result.RevokedSessions)
+	require.False(t, model.LinkedIPDisableDue())
+	require.Equal(t, http.StatusForbidden, checkKey())
+	_, _, err = service.ValidateLoginSession(identity)
+	require.Error(t, err)
+	_, err = service.CreateLoginSession(target.Id, "password", "198.51.100.1", "test")
+	require.Error(t, err)
+	var disabled []int
+	require.NoError(t, db.Model(&model.User{}).Where("status = ?", common.UserStatusDisabled).Pluck("id", &disabled).Error)
+	require.Equal(t, []int{target.Id}, disabled)
+	cached, err := model.GetUserCache(target.Id)
+	require.NoError(t, err)
+	require.Equal(t, common.UserStatusDisabled, cached.Status)
+	require.EqualValues(t, 2, cached.AuthVersion)
+	require.Equal(t, target.Quota, cached.Quota)
+	require.NoError(t, model.UpdateOption("RegistrationIPBlacklist", ""))
+	require.Equal(t, http.StatusForbidden, checkKey())
+	require.NoError(t, model.UpdateOption("RegistrationIPBlacklist", ip))
+	restored := model.User{Id: target.Id, Status: common.UserStatusEnabled}
+	require.NoError(t, restored.Update(false))
+	repeat, err := model.RunLinkedIPDisable(t.Context(), "retry")
+	require.NoError(t, err)
+	require.Zero(t, repeat.Disabled, "a manual restore must survive the same evidence")
+	require.Equal(t, http.StatusNoContent, checkKey())
 }

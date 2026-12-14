@@ -28,9 +28,14 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
 import { SettingsCard } from '../components/settings-card'
+import {
+  SettingsSwitchContent,
+  SettingsSwitchItem,
+} from '../components/settings-form-layout'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import type { BasicAuthFormValues } from './basic-auth-form'
 
@@ -120,6 +125,43 @@ export function IPAccessSettings() {
             'An IP address is blocked when the number of distinct accounts that successfully sign in from it exceeds the limit within the rolling window. Failed sign-ins and session refreshes do not count.'
           )}
         </p>
+
+        <FormField
+          control={control}
+          name='DisableUsersOnIPBlockEnabled'
+          render={({ field }) => (
+            <SettingsSwitchItem>
+              <SettingsSwitchContent>
+                <FormLabel>
+                  {t('Disable accounts linked to blocked IPs')}
+                </FormLabel>
+                <FormDescription className='space-y-1'>
+                  <span className='block'>
+                    {t(
+                      'The policy applies to ordinary accounts that have never successfully topped up since registration and have successfully signed in from a currently blocked IP address. This includes manual and automatic IP blocks, including new blocks.'
+                    )}
+                  </span>
+                  <span className='block'>
+                    {t(
+                      'Successful top-ups include online payments, redemption codes, and credit added by an administrator. Failed or incomplete top-ups do not count.'
+                    )}
+                  </span>
+                  <span className='block'>
+                    {t(
+                      'Administrators are exempt. Re-enabling accounts requires a separate action, even after unblocking the IP or turning off this setting.'
+                    )}
+                  </span>
+                </FormDescription>
+              </SettingsSwitchContent>
+              <FormControl>
+                <Switch
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                />
+              </FormControl>
+            </SettingsSwitchItem>
+          )}
+        />
       </div>
     </SettingsCard>
   )

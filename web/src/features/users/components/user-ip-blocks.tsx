@@ -26,6 +26,7 @@ import { DialogClose } from '@/components/ui/dialog'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatTimestampToDate } from '@/lib/format'
 
+import { isUserDeleted, USER_STATUS, USER_STATUSES } from '../constants'
 import type { User } from '../types'
 
 export function UserIPCell(props: { ip?: string; blocked?: boolean }) {
@@ -49,6 +50,7 @@ export function UserIPCell(props: { ip?: string; blocked?: boolean }) {
 }
 
 type BlockedLoginIPsDialogProps = {
+  user: User
   entries: NonNullable<User['blocked_login_ips']>
 }
 
@@ -56,12 +58,16 @@ export function BlockedLoginIPsDialog(props: BlockedLoginIPsDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const title = t('Blocked login IPs')
+  const status = isUserDeleted(props.user)
+    ? USER_STATUS.DELETED
+    : props.user.status
+  const statusConfig = USER_STATUSES[status as keyof typeof USER_STATUSES]
 
   return (
     <Dialog
       title={title}
       description={t(
-        'The block applies to requests from these IP addresses. The account can still be used from other IP addresses if it is enabled.'
+        'IP blocks restrict requests from these addresses. An enabled account can still use other IP addresses. A disabled account cannot access the service from any IP address.'
       )}
       trigger={
         <Button
@@ -83,6 +89,28 @@ export function BlockedLoginIPsDialog(props: BlockedLoginIPsDialogProps) {
         </DialogClose>
       }
     >
+      <dl className='mb-3 flex items-center gap-2 text-sm'>
+        <dt className='text-muted-foreground'>{t('Status')}</dt>
+        <dd>
+          <StatusBadge
+            label={t(statusConfig?.labelKey ?? 'Unknown')}
+            variant={statusConfig?.variant}
+            copyable={false}
+          />
+        </dd>
+      </dl>
+      <div className='text-muted-foreground mb-3 space-y-1 text-sm'>
+        <p>
+          {t(
+            'When enabled, account disabling on IP blocks applies to ordinary accounts with no successful top-up since registration and a successful sign-in from a currently blocked IP address.'
+          )}
+        </p>
+        <p>
+          {t(
+            'Successful top-ups include online payments, redemption codes, and credit added by an administrator. Failed or incomplete top-ups do not count.'
+          )}
+        </p>
+      </div>
       <StaticDataTable
         data={props.entries}
         getRowKey={(entry) => entry.ip}

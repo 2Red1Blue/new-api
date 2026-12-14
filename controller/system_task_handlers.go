@@ -17,6 +17,7 @@ import (
 // dedups execution across multiple master instances and each run is recorded
 // as one task row. Call this before service.StartSystemTaskRunner.
 func RegisterScheduledSystemTasks() {
+	service.RegisterSystemTaskHandler(linkedIPDisableHandler{})
 	service.RegisterSystemTaskHandler(channelTestHandler{})
 	service.RegisterSystemTaskHandler(channelBalanceHandler{})
 	service.RegisterSystemTaskHandler(modelUpdateHandler{})
@@ -209,4 +210,19 @@ func finishSystemTaskHandler(task *model.SystemTask, runnerID string, status mod
 	if err := model.FinishSystemTask(task.TaskID, runnerID, status, result, errorMessage); err != nil {
 		common.SysLog(common.LogText("system task %s failed to persist result: %v", task.TaskID, err))
 	}
+}
+
+type linkedIPDisableHandler struct{}
+
+func (linkedIPDisableHandler) Type() string            { return "linked_ip_disable" }
+func (linkedIPDisableHandler) Enabled() bool           { return model.LinkedIPDisableDue() }
+func (linkedIPDisableHandler) Interval() time.Duration { return 15 * time.Second }
+func (linkedIPDisableHandler) NewPayload() any         { return nil }
+func (linkedIPDisableHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
+	result, err := model.RunLinkedIPDisable(ctx, task.TaskID)
+	status := model.SystemTaskStatusSucceeded
+	if err != nil {
+		status = model.SystemTaskStatusFailed
+	}
+	finishSystemTaskHandler(task, runnerID, status, result, err)
 }
