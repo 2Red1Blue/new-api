@@ -140,7 +140,13 @@ export interface GetUsersResponse {
   }
 }
 
-export interface SearchUsersParams {
+export type UserIPSearch = {
+  login_ip?: string
+  registration_ip?: string
+  last_login_ip?: string
+}
+
+export interface SearchUsersParams extends UserIPSearch {
   keyword?: string
   group?: string
   role?: string

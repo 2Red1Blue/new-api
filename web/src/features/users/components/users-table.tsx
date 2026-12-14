@@ -31,9 +31,15 @@ import {
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import {
+  ADMIN_PERMISSION_ACTIONS,
+  ADMIN_PERMISSION_RESOURCES,
+  hasPermission,
+} from '@/lib/admin-permissions'
+import {
   createServerError,
   requireServerSuccess,
 } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getGroups, getUsers, searchUsers } from '../api'
 import {
@@ -42,9 +48,10 @@ import {
   getUserRoleOptions,
   isUserDeleted,
 } from '../constants'
-import type { User, UserSortBy } from '../types'
+import type { User, UserIPSearch, UserSortBy } from '../types'
 import { DataTableBulkActions } from './data-table-bulk-actions'
 import { useUsersColumns } from './users-columns'
+import { UsersIPFilters } from './users-ip-filters'
 import { useUsers } from './users-provider'
 
 const route = getRouteApi('/_authenticated/users/')
@@ -64,10 +71,26 @@ function isDisabledUserRow(user: User) {
 
 export function UsersTable() {
   const { t } = useTranslation()
-  const columns = useUsersColumns()
+  const canFilterByIP = useAuthStore((state) =>
+    hasPermission(
+      state.auth.user,
+      ADMIN_PERMISSION_RESOURCES.AUDIT,
+      ADMIN_PERMISSION_ACTIONS.READ
+    )
+  )
+  const columns = useUsersColumns(canFilterByIP)
   const { refreshTrigger } = useUsers()
   const isMobile = useMediaQuery('(max-width: 640px)')
   const [sorting, setSorting] = useState<SortingState>([])
+  const search = route.useSearch()
+  const navigate = route.useNavigate()
+  const ipFilters: UserIPSearch = canFilterByIP
+    ? {
+        registration_ip: search.registration_ip,
+        login_ip: search.last_login_ip ? undefined : search.login_ip,
+        last_login_ip: search.last_login_ip,
+      }
+    : {}
 
   const {
     globalFilter,
@@ -78,8 +101,8 @@ export function UsersTable() {
     onPaginationChange,
     ensurePageInRange,
   } = useTableUrlState({
-    search: route.useSearch(),
-    navigate: route.useNavigate(),
+    search,
+    navigate,
     pagination: { defaultPage: 1, defaultPageSize: isMobile ? 10 : 20 },
     globalFilter: { enabled: true, key: 'filter' },
     columnFilters: [
@@ -139,6 +162,7 @@ export function UsersTable() {
       statusFilter,
       roleFilter,
       groupFilter,
+      ipFilters,
       sortParams,
       refreshTrigger,
     ],
@@ -148,27 +172,33 @@ export function UsersTable() {
         statusFilter.length > 0 ||
         roleFilter.length > 0 ||
         groupFilter.length > 0
+      const usesSearch =
+        hasFilter ||
+        hasColumnFilter ||
+        ipFilters.registration_ip ||
+        ipFilters.login_ip ||
+        ipFilters.last_login_ip
       const params = {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
         ...sortParams,
       }
 
-      const result =
-        hasFilter || hasColumnFilter
-          ? await searchUsers({
-              ...params,
-              keyword: globalFilter,
-              status: statusFilter[0] ?? '',
-              role: roleFilter[0] ?? '',
-              group: groupFilter[0] ?? '',
-            })
-          : await getUsers(params)
+      const result = usesSearch
+        ? await searchUsers({
+            ...params,
+            keyword: globalFilter,
+            status: statusFilter[0] ?? '',
+            role: roleFilter[0] ?? '',
+            group: groupFilter[0] ?? '',
+            ...ipFilters,
+          })
+        : await getUsers(params)
 
       if (!result.success) {
         throw createServerError(
           result,
-          t(hasFilter ? 'Failed to search users' : 'Failed to load users')
+          t(usesSearch ? 'Failed to search users' : 'Failed to load users')
         )
       }
 
@@ -229,6 +259,22 @@ export function UsersTable() {
       toolbarProps={{
         searchPlaceholder: t('Filter by username, name or email...'),
         searchDebounceMs: 500,
+        additionalSearch: canFilterByIP && (
+          <UsersIPFilters
+            filters={ipFilters}
+            onApply={(filters) => {
+              void navigate({
+                search: (previous) => ({
+                  ...previous,
+                  page: undefined,
+                  registration_ip: filters.registration_ip,
+                  login_ip: filters.login_ip,
+                  last_login_ip: filters.last_login_ip,
+                }),
+              })
+            }}
+          />
+        ),
         filters: [
           {
             columnId: 'status',

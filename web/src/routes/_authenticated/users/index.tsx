@@ -20,6 +20,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 import z from 'zod'
 
 import { Users } from '@/features/users'
+import { userIPSearchAddress } from '@/features/users/lib/user-ip-filter-form'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -36,6 +37,9 @@ const usersSearchSchema = z.object({
     .optional()
     .catch([]),
   group: z.array(z.string()).optional().catch([]),
+  login_ip: userIPSearchAddress,
+  registration_ip: userIPSearchAddress,
+  last_login_ip: userIPSearchAddress,
 })
 
 export const Route = createFileRoute('/_authenticated/users/')({

@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import * as z from 'zod'
 
+import { ipAddressSchema } from '@/lib/ip-address'
+
 export const ipAccessFieldErrors = {
   RegistrationIPBlacklist:
     'Invalid IP blacklist. Enter IPv4 or IPv6 addresses separated by commas or whitespace.',
@@ -26,8 +28,6 @@ export const ipAccessFieldErrors = {
   LoginIPWindowHours:
     'The login IP window must be an integer from 1 to 720 hours.',
 } as const
-
-export const ipAddressSchema = z.union([z.ipv4(), z.ipv6()])
 
 export function splitIPBlacklist(value: string): string[] {
   return value.split(/[,\p{White_Space}]+/u).filter(Boolean)

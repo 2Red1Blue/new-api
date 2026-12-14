@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { getRouteApi, Link } from '@tanstack/react-router'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table'
@@ -25,19 +27,67 @@ import { Button } from '@/components/ui/button'
 import { DialogClose } from '@/components/ui/dialog'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatTimestampToDate } from '@/lib/format'
+import { ipAddressSchema } from '@/lib/ip-address'
 
 import { isUserDeleted, USER_STATUS, USER_STATUSES } from '../constants'
-import type { User } from '../types'
+import type { User, UserIPSearch } from '../types'
 
-export function UserIPCell(props: { ip?: string; blocked?: boolean }) {
+const usersRoute = getRouteApi('/_authenticated/users/')
+
+function UserIPFilterLink(props: {
+  ip: string
+  filter: keyof UserIPSearch
+  onClick?: () => void
+}) {
   const { t } = useTranslation()
+  const search = usersRoute.useSearch()
+  if (!ipAddressSchema.safeParse(props.ip).success) return props.ip
+
+  const labels = {
+    registration_ip: t('Filter by registration IP {{ip}}', { ip: props.ip }),
+    last_login_ip: t('Filter by last login IP {{ip}}', { ip: props.ip }),
+    login_ip: t('Filter by historical login IP {{ip}}', { ip: props.ip }),
+  } as const
+  const filters =
+    props.filter === 'registration_ip'
+      ? { registration_ip: props.ip }
+      : {
+          login_ip: props.filter === 'login_ip' ? props.ip : undefined,
+          last_login_ip:
+            props.filter === 'last_login_ip' ? props.ip : undefined,
+        }
+
+  return (
+    <Link
+      to='/users'
+      search={{ ...search, ...filters, page: undefined }}
+      aria-label={labels[props.filter]}
+      onClick={props.onClick}
+      className='text-primary underline decoration-dotted underline-offset-2 hover:decoration-solid'
+    >
+      {props.ip}
+    </Link>
+  )
+}
+
+export function UserIPCell(props: {
+  ip?: string
+  blocked?: boolean
+  filter?: keyof UserIPSearch
+}) {
+  const { t } = useTranslation()
+  const ip = props.ip?.trim()
 
   return (
     <div className='flex max-w-[210px] flex-wrap items-center gap-x-2 gap-y-1'>
       <bdi className='min-w-0 font-mono wrap-anywhere'>
-        {props.ip || t('Unknown')}
+        {ip && props.filter ? (
+          <UserIPFilterLink ip={ip} filter={props.filter} />
+        ) : (
+          ip || t('Unknown')
+        )}
       </bdi>
-      {props.ip && props.blocked && (
+      {ip && props.blocked && (
         <StatusBadge
           label={t('IP blocked')}
           variant='danger'
@@ -51,6 +101,7 @@ export function UserIPCell(props: { ip?: string; blocked?: boolean }) {
 
 type BlockedLoginIPsDialogProps = {
   user: User
+  canFilterByIP: boolean
   entries: NonNullable<User['blocked_login_ips']>
 }
 
@@ -58,6 +109,7 @@ export function BlockedLoginIPsDialog(props: BlockedLoginIPsDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const title = t('Blocked login IPs')
+  const [open, setOpen] = useState(false)
   const status = isUserDeleted(props.user)
     ? USER_STATUS.DELETED
     : props.user.status
@@ -66,6 +118,8 @@ export function BlockedLoginIPsDialog(props: BlockedLoginIPsDialogProps) {
   return (
     <Dialog
       title={title}
+      open={open}
+      onOpenChange={setOpen}
       description={t(
         'IP blocks restrict requests from these addresses. An enabled account can still use other IP addresses. A disabled account cannot access the service from any IP address.'
       )}
@@ -122,7 +176,19 @@ export function BlockedLoginIPsDialog(props: BlockedLoginIPsDialogProps) {
             id: 'ip',
             header: t('IP address'),
             cellClassName: 'font-mono wrap-anywhere whitespace-normal',
-            cell: (entry) => <bdi>{entry.ip}</bdi>,
+            cell: (entry) => (
+              <bdi>
+                {props.canFilterByIP ? (
+                  <UserIPFilterLink
+                    ip={entry.ip}
+                    filter='login_ip'
+                    onClick={() => setOpen(false)}
+                  />
+                ) : (
+                  entry.ip
+                )}
+              </bdi>
+            ),
           },
           {
             id: 'last_login_at',

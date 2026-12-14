@@ -178,7 +178,9 @@ it('marks only the IP confirmed as blocked without changing the user status', as
   const registration = screen.getByRole('cell', {
     name: /2001:db8:0:1:2:3:4:5/,
   })
-  const lastLogin = screen.getByRole('cell', { name: '198.51.100.15' })
+  const lastLogin = screen.getByRole('cell', {
+    name: 'Filter by last login IP 198.51.100.15',
+  })
   expect(within(registration).getByText('IP blocked')).toBeVisible()
   expect(within(lastLogin).queryByText('IP blocked')).not.toBeInTheDocument()
   expect(screen.getByRole('cell', { name: 'Enabled' })).toBeVisible()
@@ -220,7 +222,9 @@ it.each([false, true])(
     expect(history).toHaveClass('max-h-72', 'overflow-auto')
     const [, latest, older] = within(history).getAllByRole('row')
     expect(
-      within(latest).getByRole('cell', { name: '198.51.100.15' })
+      within(latest).getByRole('link', {
+        name: 'Filter by historical login IP 198.51.100.15',
+      })
     ).toBeVisible()
     expect(
       within(latest).getByRole('cell', {
@@ -228,7 +232,9 @@ it.each([false, true])(
       })
     ).toBeVisible()
     expect(
-      within(older).getByRole('cell', { name: '203.0.113.22' })
+      within(older).getByRole('link', {
+        name: 'Filter by historical login IP 203.0.113.22',
+      })
     ).toBeVisible()
 
     await user.keyboard('{Escape}')

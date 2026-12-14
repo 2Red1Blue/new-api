@@ -26,9 +26,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatTimestamp } from '@/lib/format'
+import { ipAddressSchema } from '@/lib/ip-address'
 
 import { SettingsCard } from '../components/settings-card'
-import { ipAddressSchema } from './basic-auth-form'
 
 const autoBlocksSchema = z.array(
   z.object({

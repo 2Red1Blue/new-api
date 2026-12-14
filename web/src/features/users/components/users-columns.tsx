@@ -48,7 +48,7 @@ import { DataTableRowActions } from './data-table-row-actions'
 import { BlockedLoginIPsDialog, UserIPCell } from './user-ip-blocks'
 import { UserQuotaCell } from './user-quota-cell'
 
-export function useUsersColumns(): ColumnDef<User>[] {
+export function useUsersColumns(canFilterByIP = false): ColumnDef<User>[] {
   const { t } = useTranslation()
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
   const { meta: currency } = getCurrencyDisplay()
@@ -159,6 +159,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
                 <BlockedLoginIPsDialog
                   user={row.original}
                   entries={blockedLoginIPs}
+                  canFilterByIP={canFilterByIP}
                 />
               )}
             </div>
@@ -187,6 +188,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
           <UserIPCell
             ip={row.original.registration_ip}
             blocked={row.original.registration_ip_blocked}
+            filter={canFilterByIP ? 'registration_ip' : undefined}
           />
         ),
         size: 170,
@@ -200,6 +202,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
           <UserIPCell
             ip={row.original.last_login_ip}
             blocked={row.original.last_login_ip_blocked}
+            filter={canFilterByIP ? 'last_login_ip' : undefined}
           />
         ),
         size: 170,
@@ -364,6 +367,6 @@ export function useUsersColumns(): ColumnDef<User>[] {
     ],
     // formatQuota reads the currency configuration from the store.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, quotaUnit, currencyConfig]
+    [t, quotaUnit, currencyConfig, canFilterByIP]
   )
 }
