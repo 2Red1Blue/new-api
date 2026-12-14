@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { AxiosRequestConfig } from 'axios'
 
+import type { SystemTaskResponse } from '@/features/system-settings/types'
 import type { PermissionCatalog } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import type { CustomOAuthBinding } from '@/lib/oauth'
@@ -32,7 +33,27 @@ import type {
   ManageUserAction,
   ManageUserQuotaPayload,
   ApiResponse,
+  LinkedIPDisablePreview,
+  LinkedIPDisableTask,
 } from './types'
+
+const linkedIPDisablePath = '/api/system-task/linked-ip-disable'
+
+export async function previewLinkedIPDisable(signal?: AbortSignal) {
+  const response = await api.get<ApiResponse<LinkedIPDisablePreview>>(
+    `${linkedIPDisablePath}/preview`,
+    { signal }
+  )
+  return response.data
+}
+
+export async function startLinkedIPDisable(preview: LinkedIPDisablePreview) {
+  const response = await api.post<SystemTaskResponse<LinkedIPDisableTask>>(
+    linkedIPDisablePath,
+    preview
+  )
+  return response.data
+}
 
 // A step-up proof is single-use, so the request carrying it must never be
 // replayed by the auth-refresh interceptor; it refreshes first instead.

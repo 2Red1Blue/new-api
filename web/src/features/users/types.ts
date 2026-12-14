@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import type { SystemTask } from '@/features/system-settings/types'
 import type { AdminPermissionMatrix } from '@/lib/admin-permissions'
 
 // ============================================================================
@@ -85,6 +86,31 @@ export interface ApiResponse<T = unknown> {
   message?: string
   data?: T
 }
+
+export type LinkedIPDisableStats = {
+  window_hours: number
+  user_limit: number
+  linked_enabled: boolean
+  new_ip_count: number
+  blocked_ip_count: number
+  matched: number
+  recharged: number
+  disabled: number
+}
+
+export type LinkedIPDisablePreview = LinkedIPDisableStats & {
+  preview_id?: string
+}
+
+export type LinkedIPDisableResult = LinkedIPDisableStats & {
+  revoked_sessions: number
+}
+
+export type LinkedIPDisableTask = SystemTask<
+  { operator_id: number; preview: LinkedIPDisablePreview },
+  Record<string, unknown>,
+  LinkedIPDisableResult
+>
 
 export type UserSortBy =
   | 'id'

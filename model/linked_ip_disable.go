@@ -45,17 +45,26 @@ func LinkedIPDisableDue() bool {
 }
 
 func RunLinkedIPDisable(ctx context.Context, taskID string) (LinkedDisableResult, error) {
+	return runLinkedIPPass(ctx, taskID, currentIPBlocks(), linkedIPRevision.Load(), nil)
+}
+
+// A preview collects eligible IDs without taking write locks. A confirmed
+// manual run is restricted to the previewed IDs and checks payment again.
+func runLinkedIPPass(ctx context.Context, taskID string, blocks ipBlockSnapshot, revision uint64, plan *linkedIPPlan) (LinkedDisableResult, error) {
 	var result LinkedDisableResult
-	revision := linkedIPRevision.Load()
+	preview := plan != nil && !plan.apply
 	if !linkedDisableEnabled() {
 		return result, nil
 	}
-	if err := finishLinkedDisables(ctx, &result); err != nil {
-		return result, err
+	if !preview {
+		if err := finishLinkedDisables(ctx, &result); err != nil {
+			return result, err
+		}
 	}
-	blocks := currentIPBlocks()
 	if len(blocks.manual) == 0 && len(blocks.automatic) == 0 {
-		linkedIPApplied.Store(revision)
+		if !preview {
+			linkedIPApplied.Store(revision)
+		}
 		return result, nil
 	}
 	const size = 100
@@ -68,7 +77,9 @@ func RunLinkedIPDisable(ctx context.Context, taskID string) (LinkedDisableResult
 			return result, err
 		}
 		if len(page) == 0 {
-			linkedIPApplied.Store(revision)
+			if !preview {
+				linkedIPApplied.Store(revision)
+			}
 			break
 		}
 		lastID = page[len(page)-1]
@@ -82,7 +93,11 @@ func RunLinkedIPDisable(ctx context.Context, taskID string) (LinkedDisableResult
 		var batch LinkedDisableResult
 		err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var users []User
-			if err := lockForUpdate(tx).Select("id", "created_at", "manual_credit_received").
+			query := tx
+			if !preview {
+				query = lockForUpdate(tx)
+			}
+			if err := query.Select("id", "created_at", "manual_credit_received").
 				Where("id IN ? AND role = ? AND status = ?", page, common.RoleCommonUser, common.UserStatusEnabled).
 				Order("id").Find(&users).Error; err != nil {
 				return err
@@ -122,6 +137,14 @@ func RunLinkedIPDisable(ctx context.Context, taskID string) (LinkedDisableResult
 					continue
 				}
 				match := links[user.Id].BlockedLoginIPs[0]
+				if preview {
+					plan.targets[user.Id] = match.IP
+					batch.Disabled++
+					continue
+				}
+				if plan != nil && plan.targets[user.Id] != match.IP {
+					continue
+				}
 				if !linkedDisableEnabled() || !IPBlocked(match.IP) {
 					continue
 				}
@@ -151,9 +174,15 @@ func RunLinkedIPDisable(ctx context.Context, taskID string) (LinkedDisableResult
 		result.Matched += batch.Matched
 		result.Recharged += batch.Recharged
 		result.Disabled += batch.Disabled
+		if preview {
+			continue
+		}
 		if err := finishLinkedDisables(ctx, &result); err != nil {
 			return result, err
 		}
+	}
+	if plan != nil && (revision != linkedIPRevision.Load() || !linkedDisableEnabled()) {
+		return result, ErrIPScanChanged
 	}
 	return result, nil
 }

@@ -348,6 +348,8 @@ func SetApiRouter(router *gin.Engine) {
 		systemTaskRoute := apiRouter.Group("/system-task")
 		systemTaskRoute.Use(middleware.RootAuth())
 		{
+			systemTaskRoute.GET("/linked-ip-disable/preview", middleware.DisableCache(), controller.PreviewLinkedIPScan)
+			systemTaskRoute.POST("/linked-ip-disable", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, controller.CreateLinkedIPScan)
 			systemTaskRoute.POST("/log-cleanup", controller.CreateLogCleanupSystemTask)
 			systemTaskRoute.GET("/list", controller.ListSystemTasks)
 			systemTaskRoute.DELETE("/history", controller.DeleteSystemTaskHistory)

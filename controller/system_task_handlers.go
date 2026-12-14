@@ -219,7 +219,16 @@ func (linkedIPDisableHandler) Enabled() bool           { return model.LinkedIPDi
 func (linkedIPDisableHandler) Interval() time.Duration { return 15 * time.Second }
 func (linkedIPDisableHandler) NewPayload() any         { return nil }
 func (linkedIPDisableHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
-	result, err := model.RunLinkedIPDisable(ctx, task.TaskID)
+	var request linkedIPScanRequest
+	var result any
+	err := task.DecodePayload(&request)
+	if err == nil {
+		if request.Preview != nil {
+			result, err = model.ExecuteLinkedIPScan(ctx, task.TaskID, *request.Preview)
+		} else {
+			result, err = model.RunLinkedIPDisable(ctx, task.TaskID)
+		}
+	}
 	status := model.SystemTaskStatusSucceeded
 	if err != nil {
 		status = model.SystemTaskStatusFailed

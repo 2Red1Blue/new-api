@@ -142,3 +142,50 @@ func GetSystemTask(c *gin.Context) {
 		"data":    task.ToResponse(),
 	})
 }
+
+type linkedIPScanRequest struct {
+	OperatorID int                       `json:"operator_id"`
+	Preview    *model.LinkedIPScanResult `json:"preview"`
+}
+
+func PreviewLinkedIPScan(c *gin.Context) {
+	preview, err := model.PreviewLinkedIPScan(c.Request.Context())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, preview)
+}
+
+func CreateLinkedIPScan(c *gin.Context) {
+	var expected model.LinkedIPScanResult
+	if err := common.DecodeJson(c.Request.Body, &expected); err != nil || expected.PreviewID == "" {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	current, err := model.PreviewLinkedIPScan(c.Request.Context())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if !current.LinkedEnabled || current.UserLimit == 0 {
+		common.ApiErrorStatus(c, http.StatusConflict, model.ErrIPScanDisabled)
+		return
+	}
+	if expected != current {
+		common.ApiErrorStatus(c, http.StatusConflict, model.ErrIPScanChanged)
+		return
+	}
+	payload := linkedIPScanRequest{OperatorID: c.GetInt("id"), Preview: &current}
+	task, created, err := service.EnqueueSystemTask(linkedIPDisableHandler{}.Type(), payload)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if !created {
+		common.ApiErrorStatus(c, http.StatusConflict, common.NewMessage("An IP enforcement task is already running."))
+		return
+	}
+	recordManageAudit(c, "generic", map[string]any{"action": task.Type, "task_id": task.TaskID, "method": c.Request.Method, "route": c.FullPath()})
+	common.ApiSuccess(c, task.ToResponse())
+}

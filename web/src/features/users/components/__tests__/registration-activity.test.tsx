@@ -267,6 +267,7 @@ it('links root users to IP blacklist settings from the page actions', async () =
     'href',
     '/system-settings/auth/basic-auth'
   )
+  expect(screen.getByRole('button', { name: 'Detect and block' })).toBeVisible()
 })
 
 it('omits the IP blacklist settings shortcut for non-root administrators', async () => {
@@ -274,5 +275,8 @@ it('omits the IP blacklist settings shortcut for non-root administrators', async
 
   expect(
     screen.queryByRole('link', { name: 'IP blacklist' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Detect and block' })
   ).not.toBeInTheDocument()
 })

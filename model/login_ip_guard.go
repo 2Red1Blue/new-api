@@ -2,6 +2,7 @@ package model
 
 import (
 	"cmp"
+	"context"
 	"maps"
 	"net/netip"
 	"slices"
@@ -113,10 +114,18 @@ func reloadLoginIPPolicy() error {
 	return loadLoginIPs(policy, common.GetTimestamp())
 }
 
-func loadLoginIPs(policy loginIPPolicy, now int64) error {
+type loginIPScan struct {
+	blocks map[string]LoginIPBlock
+	recent map[string]map[int]int64
+	added  []LoginIPBlock
+}
+
+// Scan without writing so the interactive preview observes the same time
+// window, reset cutoffs and distinct-user rules as the live guard.
+func scanLoginIPs(ctx context.Context, policy loginIPPolicy, now int64) (*loginIPScan, error) {
 	var saved []LoginIPBlock
-	if err := DB.Find(&saved).Error; err != nil {
-		return err
+	if err := DB.WithContext(ctx).Find(&saved).Error; err != nil {
+		return nil, err
 	}
 	blocks := make(map[string]LoginIPBlock)
 	reset := make(map[string]LoginIPBlock)
@@ -135,12 +144,12 @@ func loadLoginIPs(policy loginIPPolicy, now int64) error {
 			LastLogin int64
 			LastID    int64
 		}
-		err := LOG_DB.Model(&AuditLog{}).
+		err := LOG_DB.WithContext(ctx).Model(&AuditLog{}).
 			Select("ip, user_id, MAX(created_at) AS last_login, MAX(id) AS last_id").
 			Where("action = ? AND success = ? AND user_id > 0 AND created_at > ? AND created_at <= ?", "login", true, now-policy.window, now).
 			Group("ip, user_id").Scan(&rows).Error
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, row := range rows {
 			addr, err := netip.ParseAddr(row.IP)
@@ -168,14 +177,26 @@ func loadLoginIPs(policy loginIPPolicy, now int64) error {
 			delete(recent, ip)
 		}
 	}
-	if len(added) > 0 {
-		if err := saveIPBlocks(added); err != nil {
+	return &loginIPScan{blocks: blocks, recent: recent, added: added}, nil
+}
+
+func loadLoginIPs(policy loginIPPolicy, now int64) error {
+	scan, err := scanLoginIPs(context.Background(), policy, now)
+	if err != nil {
+		return err
+	}
+	if len(scan.added) > 0 {
+		if err := saveIPBlocks(scan.added); err != nil {
 			return err
 		}
 	}
-	loginIPs.recent, loginIPs.policy, loginIPs.lastSweep = recent, policy, now
-	loginIPs.blocked.Store(&blocks)
-	linkedIPRevision.Add(1)
+	previous := loginIPs.blocked.Load()
+	loginIPs.recent, loginIPs.policy, loginIPs.lastSweep = scan.recent, policy, now
+	loginIPs.blocked.Store(&scan.blocks)
+	// A sync echo of our own write must not interrupt the linked account task.
+	if previous == nil || !maps.Equal(*previous, scan.blocks) {
+		linkedIPRevision.Add(1)
+	}
 	return nil
 }
 

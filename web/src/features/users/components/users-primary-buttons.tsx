@@ -24,6 +24,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { LinkedIPDisableDialog } from './linked-ip-disable-dialog'
 import { useUsers } from './users-provider'
 
 export function UsersPrimaryButtons() {
@@ -49,6 +50,7 @@ export function UsersPrimaryButtons() {
           {t('IP blacklist')}
         </Link>
       )}
+      {isRoot && <LinkedIPDisableDialog />}
       <Button size='sm' onClick={handleCreate}>
         <Plus className='h-4 w-4' />
         {t('Add User')}
