@@ -147,14 +147,18 @@ func channelSelectionInfoFromParam(param *RetryParam, selectedGroup string, prio
 	return info
 }
 
-func GetFirstAvailableChannelAcrossPriorities(group, modelName string, excludedChannelIDs map[int]struct{}) (*model.Channel, error) {
+func GetFirstAvailableChannelAcrossPriorities(group, modelName string, excludedChannelIDs map[int]struct{}, filters ...dto.ChannelFilter) (*model.Channel, error) {
 	levelCount := model.GetChannelPriorityLevelCount(group, modelName)
 	if levelCount <= 0 {
 		return nil, nil
 	}
+	excluded := GetUnavailableChannelIDs(modelName)
+	for id := range excludedChannelIDs {
+		excluded[id] = struct{}{}
+	}
 	var lastErr error
 	for retry := 0; retry < levelCount; retry++ {
-		ch, err := model.GetRandomSatisfiedChannelWithExclusions(group, modelName, retry, "", excludedChannelIDs)
+		ch, err := model.GetRandomSatisfiedChannelWithFiltersAndExclusions(group, modelName, retry, filters, excluded)
 		if err != nil {
 			lastErr = err
 			continue

@@ -118,9 +118,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				)
 			}
 			service.RecordRequestPolicyTermination(c, newAPIError)
-			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
-			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			upstreamURLs := common.UpstreamAddresses(c)
+			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.MaskSensitiveError(upstreamURLs...))))
+			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			if relayFormat != types.RelayFormatOpenAIRealtime {
 				if c.Writer.Written() {
 					if strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
@@ -293,6 +293,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		isInsufficientBalance := chErr.isInsufficientBalance
 
 		if chErr.excludeCurrentChannel {
+			if decision.Action != "retry" {
+				break
+			}
 			// Model not available: immediately exclude this channel (don't wait for 4-threshold)
 			if retryParam.Excluded != nil {
 				retryParam.Excluded[channel.Id] = struct{}{}
@@ -473,7 +476,8 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 				group = autoGroup
 			}
 		}
-		channel, err := service.GetFirstAvailableChannelAcrossPriorities(group, info.OriginModelName, retryParam.ExcludedChannelIDs())
+		filters := service.GetChannelConstraints(c).Filters
+		channel, err := service.GetFirstAvailableChannelAcrossPriorities(group, info.OriginModelName, retryParam.ExcludedChannelIDs(), filters...)
 		if err != nil {
 			return nil, types.NewError(fmt.Errorf("获取分组 %s 下模型 %s 的可用渠道失败（excluded retry）: %s", group, info.OriginModelName, err.Error()), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 		}
@@ -524,7 +528,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 }
 
 func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int, forceRetry ...bool) bool {
-	if openaiErr == nil {
+	if openaiErr == nil || types.IsSkipRetryError(openaiErr) {
 		return false
 	}
 	if retryTimes <= 0 {
@@ -552,11 +556,11 @@ func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int, f
 	if force {
 		return true
 	}
-	if types.IsSkipRetryError(openaiErr) {
-		return false
-	}
 	if code >= 200 && code < 300 {
 		return false
+	}
+	if code < 100 || code > 599 {
+		return true
 	}
 	if operation_setting.IsAlwaysSkipRetryCode(openaiErr.GetErrorCode()) {
 		return false
@@ -631,16 +635,18 @@ type channelErrorResult struct {
 }
 
 func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) channelErrorResult {
-	logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.Error())))
-	errorMessage := err.ErrorWithStatusCode()
+	upstreamURLs := common.UpstreamAddresses(c)
+	errorMessage := err.MaskSensitiveErrorWithStatusCode(upstreamURLs...)
+	logger.LogError(c, common.LogText("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(errorMessage)))
 
 	// Check model-not-found to immediately exclude channel
 	if isModelNotFoundError(err) {
 		service.MarkModelUnavailableForChannel(channelError.ChannelId, c.GetString("original_model"))
+		service.RecordRelayErrorLog(c, channelError.ChannelId, err, relayInfo)
 		return channelErrorResult{excludeCurrentChannel: true}
 	}
 
-	matchedKeyword, isInsufficientBalance := service.IsInsufficientBalanceError(channelError.ChannelId, channelError.UsingKey, errorMessage)
+	matchedKeyword, isInsufficientBalance := service.IsInsufficientBalanceError(channelError.ChannelId, channelError.UsingKey, err.ErrorWithStatusCode())
 	if isInsufficientBalance {
 		c.Set(upstreamInsufficientBalanceContextKey, true)
 		logger.LogWarn(c, fmt.Sprintf("channel #%d upstream insufficient balance detected, keyword=%s", channelError.ChannelId, matchedKeyword))
@@ -669,29 +675,7 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		})
 	}
 
-	if constant.ErrorLogEnabled && types.IsRecordErrorLog(err) {
-		// 保存错误日志到mysql中
-		userId := c.GetInt("id")
-		tokenName := c.GetString("token_name")
-		modelName := c.GetString("original_model")
-		tokenId := c.GetInt("token_id")
-		userGroup := c.GetString("group")
-		other := model.NewLogOther()
-		if c.Request != nil && c.Request.URL != nil {
-			other.SetPublic("request_path", c.Request.URL.Path)
-		}
-		other.SetPublic("error_type", err.GetErrorType())
-		other.SetPublic("error_code", err.GetErrorCode())
-		other.SetPublic("status_code", err.StatusCode)
-		service.AppendRelayLogAdminInfo(c, relayInfo, other)
-		service.AppendTaskPluginContextAuditInfo(c, other)
-		startTime := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
-		if startTime.IsZero() {
-			startTime = time.Now()
-		}
-		useTimeSeconds := int(time.Since(startTime).Seconds())
-		model.RecordErrorLog(c, userId, channelError.ChannelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
-	}
+	service.RecordRelayErrorLog(c, channelError.ChannelId, err, relayInfo)
 
 	return channelErrorResult{isInsufficientBalance: isInsufficientBalance}
 }

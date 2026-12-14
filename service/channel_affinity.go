@@ -1018,15 +1018,8 @@ func channelAffinityStateLock(cacheKey string) *sync.Mutex {
 
 // getFirstAvailableChannelAcrossPriorities 从最高优先级开始逐层遍历，
 // 排除 excludedChannelIDs，返回第一个可用渠道（跨优先级层寻找降级渠道）。
-func getFirstAvailableChannelAcrossPriorities(group, modelName string, excludedChannelIDs map[int]struct{}) *model.Channel {
-	ch, lastErr := GetFirstAvailableChannelAcrossPriorities(group, modelName, excludedChannelIDs)
-	if lastErr != nil {
-		common.SysLog(fmt.Sprintf("channel affinity: getFirstAvailableChannelAcrossPriorities group=%s model=%s err=%v", group, modelName, lastErr))
-	}
-	return ch
-}
-
-func getFirstAvailableChannelFromGroups(groups []string, modelName string, excludedChannelIDs map[int]struct{}) (*model.Channel, string) {
+func getFirstAvailableChannelFromGroups(c *gin.Context, groups []string, modelName string, excludedChannelIDs map[int]struct{}) (*model.Channel, string) {
+	filters := GetChannelConstraints(c).Filters
 	seen := make(map[string]struct{}, len(groups))
 	for _, group := range groups {
 		group = strings.TrimSpace(group)
@@ -1037,7 +1030,10 @@ func getFirstAvailableChannelFromGroups(groups []string, modelName string, exclu
 			continue
 		}
 		seen[group] = struct{}{}
-		channel := getFirstAvailableChannelAcrossPriorities(group, modelName, excludedChannelIDs)
+		channel, err := GetFirstAvailableChannelAcrossPriorities(group, modelName, excludedChannelIDs, filters...)
+		if err != nil {
+			common.SysLog(fmt.Sprintf("channel affinity: getFirstAvailableChannelAcrossPriorities group=%s model=%s err=%v", group, modelName, err))
+		}
 		if channel != nil && channel.Id > 0 {
 			return channel, group
 		}
@@ -1222,7 +1218,7 @@ func HandleChannelAffinityFailure(c *gin.Context, extraExcluded map[int]struct{}
 	candidateGroups = append(candidateGroups, oldBinding.RealGroup)
 
 	// 遍历所有优先级寻找替代渠道
-	newChannel, realGroup := getFirstAvailableChannelFromGroups(candidateGroups, modelName, excluded)
+	newChannel, realGroup := getFirstAvailableChannelFromGroups(c, candidateGroups, modelName, excluded)
 	if newChannel == nil || newChannel.Id <= 0 {
 		// 找不到替代渠道，仅更新冷却期避免频繁触发
 		logger.LogInfo(c, fmt.Sprintf("channel affinity: no alternative channel found, candidateGroups=%v model=%s excluded=%v key=%s",
