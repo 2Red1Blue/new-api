@@ -10,10 +10,18 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+type BlockedLoginIP struct {
+	IP          string `json:"ip"`
+	LastLoginAt int64  `json:"last_login_at"`
+}
+
 type UserRegistrationActivity struct {
-	RegistrationIP  string `json:"registration_ip,omitempty"`
-	LastLoginIP     string `json:"last_login_ip,omitempty"`
-	RapidTokenSetup bool   `json:"rapid_token_setup,omitempty"`
+	RegistrationIPBlocked bool             `json:"registration_ip_blocked,omitempty"`
+	LastLoginIPBlocked    bool             `json:"last_login_ip_blocked,omitempty"`
+	BlockedLoginIPs       []BlockedLoginIP `json:"blocked_login_ips,omitempty"`
+	RegistrationIP        string           `json:"registration_ip,omitempty"`
+	LastLoginIP           string           `json:"last_login_ip,omitempty"`
+	RapidTokenSetup       bool             `json:"rapid_token_setup,omitempty"`
 }
 
 const (
@@ -40,8 +48,9 @@ func GetUserRegistrationActivity(users []*User, viewerRole int) (map[int]UserReg
 			userIDs = append(userIDs, user.Id)
 		}
 	}
+	blocks := currentIPBlocks()
 	for page := range slices.Chunk(userIDs, 100) {
-		if err := loadUserRegistrationActivity(LOG_DB, page, createdAt, viewerRole, activity); err != nil {
+		if err := loadUserRegistrationActivity(LOG_DB, page, createdAt, viewerRole, blocks, activity); err != nil {
 			return nil, err
 		}
 	}
@@ -56,7 +65,7 @@ func userRegistrationAudit(db *gorm.DB, viewerRole int) *gorm.DB {
 	return query
 }
 
-func loadUserRegistrationActivity(db *gorm.DB, userIDs []int, createdAt map[int]int64, viewerRole int, activity map[int]UserRegistrationActivity) error {
+func loadUserRegistrationActivity(db *gorm.DB, userIDs []int, createdAt map[int]int64, viewerRole int, blocks ipBlockSnapshot, activity map[int]UserRegistrationActivity) error {
 	var rows []struct {
 		UserID         int
 		RegistrationIP string
@@ -100,10 +109,20 @@ func loadUserRegistrationActivity(db *gorm.DB, userIDs []int, createdAt map[int]
 
 	for _, row := range rows {
 		if row.RegistrationIP != "" || row.LastLoginIP != "" {
+			_, registrationBlocked := blocks.match(row.RegistrationIP)
+			_, loginBlocked := blocks.match(row.LastLoginIP)
 			activity[row.UserID] = UserRegistrationActivity{
-				RegistrationIP: row.RegistrationIP,
-				LastLoginIP:    row.LastLoginIP,
+				RegistrationIP:        row.RegistrationIP,
+				RegistrationIPBlocked: registrationBlocked,
+				LastLoginIP:           row.LastLoginIP,
+				LastLoginIPBlocked:    loginBlocked,
 			}
+		}
+	}
+
+	if len(blocks.manual) > 0 || len(blocks.automatic) > 0 {
+		if err := appendBlockedLoginIPs(db, userIDs, viewerRole, blocks, activity); err != nil {
+			return err
 		}
 	}
 
@@ -136,4 +155,46 @@ func loadUserRegistrationActivity(db *gorm.DB, userIDs []int, createdAt map[int]
 		activity[userID] = summary
 	}
 	return nil
+}
+
+// Aggregate only the current page's successful logins. Canonicalize after
+// grouping so mapped IPv4 and alternate IPv6 spellings share one entry.
+func appendBlockedLoginIPs(db *gorm.DB, ids []int, role int, blocks ipBlockSnapshot, activity map[int]UserRegistrationActivity) error {
+	rows, err := userRegistrationAudit(db, role).
+		Select("user_id, ip, MAX(created_at) AS last_login_at").
+		Where("user_id IN ? AND action = ? AND ip <> ?", ids, loginAction, "").
+		Group("user_id, ip").
+		Order("user_id, last_login_at DESC, ip").
+		Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	var previous int
+	seen := make(map[string]struct{})
+	for rows.Next() {
+		var id int
+		var raw string
+		var at int64
+		if err := rows.Scan(&id, &raw, &at); err != nil {
+			return err
+		}
+		ip, blocked := blocks.match(raw)
+		if !blocked {
+			continue
+		}
+		if id != previous {
+			clear(seen)
+			previous = id
+		}
+		if _, duplicate := seen[ip]; duplicate {
+			continue
+		}
+		seen[ip] = struct{}{}
+		summary := activity[id]
+		summary.BlockedLoginIPs = append(summary.BlockedLoginIPs, BlockedLoginIP{IP: ip, LastLoginAt: at})
+		activity[id] = summary
+	}
+	return rows.Err()
 }

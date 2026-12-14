@@ -43,7 +43,12 @@ export const userSchema = z.object({
   telegram_id: z.string().optional(),
   email: z.string().optional(),
   registration_ip: z.string().optional(),
+  registration_ip_blocked: z.boolean().optional(),
   last_login_ip: z.string().optional(),
+  last_login_ip_blocked: z.boolean().optional(),
+  blocked_login_ips: z
+    .array(z.object({ ip: z.string(), last_login_at: z.number() }))
+    .optional(),
   rapid_token_setup: z.boolean().optional(),
   quota: z.number(),
   used_quota: z.number(),

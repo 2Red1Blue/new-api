@@ -45,6 +45,7 @@ import {
 } from '../constants'
 import type { User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { BlockedLoginIPsDialog, UserIPCell } from './user-ip-blocks'
 import { UserQuotaCell } from './user-quota-cell'
 
 export function useUsersColumns(): ColumnDef<User>[] {
@@ -100,6 +101,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
           const username = row.getValue('username') as string
           const displayName = row.original.display_name
           const remark = row.original.remark
+          const blockedLoginIPs = row.original.blocked_login_ips
           const rapidTokenSetupHelp = t('About rapid token setup')
 
           return (
@@ -153,6 +155,9 @@ export function useUsersColumns(): ColumnDef<User>[] {
                   </LearnMore>
                 </div>
               )}
+              {blockedLoginIPs && blockedLoginIPs.length > 0 && (
+                <BlockedLoginIPsDialog entries={blockedLoginIPs} />
+              )}
             </div>
           )
         },
@@ -176,9 +181,10 @@ export function useUsersColumns(): ColumnDef<User>[] {
         accessorKey: 'registration_ip',
         header: t('Registration IP'),
         cell: ({ row }) => (
-          <bdi className='block max-w-[210px] font-mono wrap-anywhere'>
-            {row.original.registration_ip || t('Unknown')}
-          </bdi>
+          <UserIPCell
+            ip={row.original.registration_ip}
+            blocked={row.original.registration_ip_blocked}
+          />
         ),
         size: 170,
         enableSorting: false,
@@ -188,9 +194,10 @@ export function useUsersColumns(): ColumnDef<User>[] {
         accessorKey: 'last_login_ip',
         header: t('Last login IP'),
         cell: ({ row }) => (
-          <bdi className='block max-w-[210px] font-mono wrap-anywhere'>
-            {row.original.last_login_ip || t('Unknown')}
-          </bdi>
+          <UserIPCell
+            ip={row.original.last_login_ip}
+            blocked={row.original.last_login_ip_blocked}
+          />
         ),
         size: 170,
         enableSorting: false,

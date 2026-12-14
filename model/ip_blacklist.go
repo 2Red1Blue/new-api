@@ -26,14 +26,36 @@ func parseIPBlacklist(raw string) (map[netip.Addr]struct{}, error) {
 	return blocked, nil
 }
 
-func IPBlocked(clientIP string) bool {
-	addr, err := netip.ParseAddr(clientIP)
-	if err != nil {
-		return false
-	}
+// Both lists are published by replacement. A page uses the same immutable
+// snapshot for its address badges and its historical login matches.
+type ipBlockSnapshot struct {
+	manual    map[netip.Addr]struct{}
+	automatic map[string]LoginIPBlock
+}
+
+func currentIPBlocks() ipBlockSnapshot {
 	common.OptionMapRWMutex.RLock()
-	addr = addr.WithZone("").Unmap()
-	_, blocked := manualIPBlacklist[addr]
+	blocks := ipBlockSnapshot{manual: manualIPBlacklist}
 	common.OptionMapRWMutex.RUnlock()
-	return blocked || autoIPBlocked(addr.String())
+	if current := loginIPs.blocked.Load(); current != nil {
+		blocks.automatic = *current
+	}
+	return blocks
+}
+
+func (blocks ipBlockSnapshot) match(raw string) (string, bool) {
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return "", false
+	}
+	addr = addr.WithZone("").Unmap()
+	ip := addr.String()
+	_, manual := blocks.manual[addr]
+	_, automatic := blocks.automatic[ip]
+	return ip, manual || automatic
+}
+
+func IPBlocked(clientIP string) bool {
+	_, blocked := currentIPBlocks().match(clientIP)
+	return blocked
 }

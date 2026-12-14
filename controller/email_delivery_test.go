@@ -360,6 +360,7 @@ func TestSiteIPBlacklistAndUserActivity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, user.Id, existing.Id)
 	model.RecordLoginLog(user.Id, user.Role, user.Username, "Login", "192.0.2.75", "login", nil, model.AuditOther{})
+	require.NoError(t, model.UpdateOption(key, "192.0.2.41,192.0.2.75"))
 
 	for _, handler := range []gin.HandlerFunc{GetAllUsers, SearchUsers} {
 		for _, restricted := range []bool{false, true} {
@@ -376,9 +377,15 @@ func TestSiteIPBlacklistAndUserActivity(t *testing.T) {
 			require.Contains(t, w.Body.String(), `"username":"guard-test"`)
 			if restricted {
 				assert.NotContains(t, w.Body.String(), "192.0.2.")
+				assert.NotContains(t, w.Body.String(), "blocked_login_ips")
+				assert.NotContains(t, w.Body.String(), "ip_blocked")
 			} else {
 				assert.Contains(t, w.Body.String(), `"registration_ip":"192.0.2.41"`)
 				assert.Contains(t, w.Body.String(), `"last_login_ip":"192.0.2.75"`)
+				assert.Contains(t, w.Body.String(), `"registration_ip_blocked":true`)
+				assert.Contains(t, w.Body.String(), `"last_login_ip_blocked":true`)
+				assert.Contains(t, w.Body.String(), `"blocked_login_ips":[{"ip":"192.0.2.75"`)
+				assert.Contains(t, w.Body.String(), `"status":1`)
 			}
 		}
 	}

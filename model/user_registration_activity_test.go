@@ -77,6 +77,7 @@ func TestUserRegistrationActivityDatabaseMatrix(t *testing.T) {
 				{EventId: "z-login-first-id", UserId: 101, CreatedAt: 160, Action: "login", Success: true, Ip: "192.0.2.4"},
 				{EventId: "a-login-last-id", UserId: 101, CreatedAt: 160, Action: "login", Success: true, Ip: "2001:db8::1"},
 				{EventId: "failed-last-login", UserId: 101, CreatedAt: 170, Action: "login", Ip: "192.0.2.5"},
+				{EventId: "mapped-login", UserId: 101, CreatedAt: 140, Action: "login", Success: true, Ip: "::ffff:192.0.2.6"},
 				{EventId: "older-login-higher-id", UserId: 101, CreatedAt: 130, Action: "login", Success: true, Ip: "192.0.2.6"},
 				{EventId: "historical-login", UserId: 102, CreatedAt: 200, Action: "login", Success: true, Ip: "192.0.2.10"},
 				{EventId: "historical-create", UserId: 102, CreatedAt: 201, Action: "token.create", Success: true},
@@ -126,6 +127,34 @@ func TestUserRegistrationActivityDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, map[int]UserRegistrationActivity{
 				104: {RegistrationIP: "192.0.2.32", LastLoginIP: "192.0.2.33", RapidTokenSetup: true},
 			}, root)
+
+			// Match successful history, including addresses that are no longer
+			// the latest, without revealing denied attempts or root-only events.
+			manual, err := parseIPBlacklist("192.0.2.1,192.0.2.5,192.0.2.6,192.0.2.33")
+			require.NoError(t, err)
+			previousManual := manualIPBlacklist
+			manualIPBlacklist = manual
+			previousAuto := loginIPs.blocked.Swap(&map[string]LoginIPBlock{"2001:db8::1": {IP: "2001:db8::1"}})
+			t.Cleanup(func() {
+				manualIPBlacklist = previousManual
+				loginIPs.blocked.Store(previousAuto)
+			})
+			linked, err := GetUserRegistrationActivity(users, common.RoleAdminUser)
+			require.NoError(t, err)
+			assert.True(t, linked[101].RegistrationIPBlocked)
+			assert.True(t, linked[101].LastLoginIPBlocked)
+			assert.Equal(t, []BlockedLoginIP{
+				{IP: "2001:db8::1", LastLoginAt: 160},
+				{IP: "192.0.2.6", LastLoginAt: 140},
+			}, linked[101].BlockedLoginIPs)
+			assert.Equal(t, admin[104], linked[104])
+			assert.Equal(t, admin[102], linked[102])
+			loginIPs.blocked.Store(nil)
+			afterRelease, err := GetUserRegistrationActivity(users, common.RoleAdminUser)
+			require.NoError(t, err)
+			assert.False(t, afterRelease[101].LastLoginIPBlocked)
+			assert.Equal(t, []BlockedLoginIP{{IP: "192.0.2.6", LastLoginAt: 140}}, afterRelease[101].BlockedLoginIPs)
+			assert.True(t, afterRelease[101].RegistrationIPBlocked)
 		})
 	}
 }

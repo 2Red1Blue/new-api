@@ -33,6 +33,8 @@ import { api } from '@/lib/api'
 import { Route as UsersRoute } from '@/routes/_authenticated/users/index'
 import { useAuthStore } from '@/stores/auth-store'
 
+import type { User } from '../../types'
+import { UsersPrimaryButtons } from '../users-primary-buttons'
 import { UsersProvider } from '../users-provider'
 import { UsersTable } from '../users-table'
 
@@ -48,7 +50,11 @@ const userFields = {
   group: 'default',
 }
 
-async function renderUsers(initialEntry: string, mobile = false) {
+async function renderUsers(
+  initialEntry: string,
+  mobile = false,
+  options?: { row?: Partial<User>; viewerRole?: number }
+) {
   const matchMedia = window.matchMedia.bind(window)
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => {
     const result = matchMedia(query)
@@ -58,7 +64,11 @@ async function renderUsers(initialEntry: string, mobile = false) {
     }
   })
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-  useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 100 })
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'admin',
+    role: options?.viewerRole ?? 100,
+  })
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/group/') {
       return { data: { success: true, data: ['default'] } }
@@ -72,6 +82,7 @@ async function renderUsers(initialEntry: string, mobile = false) {
             registration_ip: '2001:db8:0:1:2:3:4:5',
             last_login_ip: '198.51.100.15',
             rapid_token_setup: true,
+            ...options?.row,
           },
         ]
     return { data: { success: true, data: { items, total: 1 } } }
@@ -85,13 +96,18 @@ async function renderUsers(initialEntry: string, mobile = false) {
     component: () => (
       <TooltipProvider>
         <UsersProvider>
+          <UsersPrimaryButtons />
           <UsersTable />
         </UsersProvider>
       </TooltipProvider>
     ),
   })
+  const authSettings = createRoute({
+    getParentRoute: () => auth,
+    path: 'system-settings/auth/$section',
+  })
   const router = createRouter({
-    routeTree: root.addChildren([auth.addChildren([users])]),
+    routeTree: root.addChildren([auth.addChildren([users, authSettings])]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
   })
   const client = new QueryClient({
@@ -148,4 +164,88 @@ it('shows missing registration data as unknown in search results even when a log
   expect(screen.getAllByText('Unknown')).toHaveLength(2)
   expect(screen.getAllByText('198.51.100.15')).toHaveLength(1)
   expect(screen.queryByText('Rapid token setup')).not.toBeInTheDocument()
+  expect(screen.queryByText('IP blocked')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: /^Blocked login IPs/ })
+  ).not.toBeInTheDocument()
+})
+
+it('marks only the IP confirmed as blocked without changing the user status', async () => {
+  await renderUsers('/users/', false, {
+    row: { registration_ip_blocked: true, last_login_ip_blocked: false },
+  })
+
+  const registration = screen.getByRole('cell', {
+    name: /2001:db8:0:1:2:3:4:5/,
+  })
+  const lastLogin = screen.getByRole('cell', { name: '198.51.100.15' })
+  expect(within(registration).getByText('IP blocked')).toBeVisible()
+  expect(within(lastLogin).queryByText('IP blocked')).not.toBeInTheDocument()
+  expect(screen.getByRole('cell', { name: 'Enabled' })).toBeVisible()
+})
+
+it.each([false, true])(
+  'opens the blocked login IP history from the user row (mobile: %s)',
+  async (mobile) => {
+    const user = userEvent.setup()
+    await renderUsers('/users/', mobile, {
+      row: {
+        last_login_ip_blocked: true,
+        blocked_login_ips: [
+          { ip: '198.51.100.15', last_login_at: 1778000000 },
+          { ip: '203.0.113.22', last_login_at: 1777900000 },
+        ],
+      },
+    })
+    expect(screen.getByText('IP blocked')).toBeVisible()
+    const trigger = screen.getByRole('button', {
+      name: 'Blocked login IPs (2)',
+    })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+
+    const detail = screen.getByRole('dialog', { name: 'Blocked login IPs' })
+    expect(detail).toHaveAccessibleDescription(
+      /account can still be used from other IP addresses if it is enabled/
+    )
+    const history = within(detail).getByRole('region', {
+      name: 'Blocked login IPs',
+    })
+    expect(history).toHaveClass('max-h-72', 'overflow-auto')
+    const [, latest, older] = within(history).getAllByRole('row')
+    expect(
+      within(latest).getByRole('cell', { name: '198.51.100.15' })
+    ).toBeVisible()
+    expect(
+      within(latest).getByRole('cell', {
+        name: /^2026-05-0[56] \d{2}:\d{2}:\d{2}$/,
+      })
+    ).toBeVisible()
+    expect(
+      within(older).getByRole('cell', { name: '203.0.113.22' })
+    ).toBeVisible()
+
+    await user.keyboard('{Escape}')
+    expect(
+      screen.queryByRole('dialog', { name: 'Blocked login IPs' })
+    ).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  }
+)
+
+it('links root users to IP blacklist settings from the page actions', async () => {
+  await renderUsers('/users/', false, { viewerRole: 100 })
+
+  expect(screen.getByRole('link', { name: 'IP blacklist' })).toHaveAttribute(
+    'href',
+    '/system-settings/auth/basic-auth'
+  )
+})
+
+it('omits the IP blacklist settings shortcut for non-root administrators', async () => {
+  await renderUsers('/users/', false, { viewerRole: 10 })
+
+  expect(
+    screen.queryByRole('link', { name: 'IP blacklist' })
+  ).not.toBeInTheDocument()
 })
