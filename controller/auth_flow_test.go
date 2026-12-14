@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -1125,19 +1126,17 @@ func TestOAuthBindIgnoresLegacyGitHubUsernames(t *testing.T) {
 }
 
 func TestOAuthRegistrationPersistsInviter(t *testing.T) {
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Log{})
-	oldDB, oldLogDB := model.DB, model.LOG_DB
-	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
-	oldRedis, oldRegister := common.RedisEnabled, common.RegisterEnabled
+	// Registration writes to the audit store, which may be separate from the user database.
+	if dialect := os.Getenv("TEST_TASK_DB_DIALECT"); dialect != "" {
+		t.Setenv("TEST_MANAGE_USER_DIALECT", dialect)
+	}
+	db := setupManageUserTestDB(t)
+	oldRegister := common.RegisterEnabled
 	oldNew, oldInvitee, oldInviter := common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter
-	model.DB, model.LOG_DB = db, db
-	common.SetDatabaseTypes(dialect, dialect)
-	common.RedisEnabled, common.RegisterEnabled = false, true
+	common.RegisterEnabled = true
 	common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = 0, 0, 0
 	t.Cleanup(func() {
-		model.DB, model.LOG_DB = oldDB, oldLogDB
-		common.SetDatabaseTypes(oldMain, oldLog)
-		common.RedisEnabled, common.RegisterEnabled = oldRedis, oldRegister
+		common.RegisterEnabled = oldRegister
 		common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter = oldNew, oldInvitee, oldInviter
 	})
 	inviter := model.User{Username: "inviter", AffCode: "valid-aff", Status: common.UserStatusEnabled}
@@ -1150,6 +1149,8 @@ func TestOAuthRegistrationPersistsInviter(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/github", nil)
+			ctx.Request.RemoteAddr = "192.0.2.50:1234"
 			provider := &oauth.GitHubProvider{}
 			identity := &oauth.OAuthUser{ProviderUserID: "inviter-test-" + tc.name, Username: "oauth-" + tc.name}
 			created, _, err := findOrCreateOAuthUser(ctx, provider, identity, &oauth.OAuthToken{}, tc.code)
@@ -1163,6 +1164,10 @@ func TestOAuthRegistrationPersistsInviter(t *testing.T) {
 			assert.Equal(t, created.Id, existing.Id)
 			require.NoError(t, db.First(&stored, created.Id).Error)
 			assert.Equal(t, tc.want, stored.InviterId, "login must not reassign the inviter")
+			var registrations []model.AuditLog
+			require.NoError(t, model.LOG_DB.Where("user_id = ? AND action = ?", created.Id, "register").Find(&registrations).Error)
+			require.Len(t, registrations, 1, "returning OAuth users must not generate new registrations")
+			assert.Equal(t, "192.0.2.50", registrations[0].Ip)
 		})
 	}
 }
