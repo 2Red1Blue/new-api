@@ -14,9 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
@@ -69,7 +68,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
-		logger.LogError(c, "invalid response or response body")
+		logger.LogError(c, common.LogText("invalid response or response body"))
 		return nil, types.NewError(fmt.Errorf("invalid response"), types.ErrorCodeBadResponse)
 	}
 
@@ -79,85 +78,97 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	var streamErr *types.NewAPIError
 	var pendingEvents []responsesStreamEvent
 	forwarded := false
-	completed := false
 
-	flushPendingEvents := func() {
+	flushPendingEvents := func() error {
 		for _, event := range pendingEvents {
-			sendResponsesStreamData(c, event.response, event.data)
+			if err := helper.ResponseChunkData(c, event.response, event.data); err != nil {
+				return err
+			}
 			forwarded = true
 		}
 		pendingEvents = nil
+		return nil
 	}
 
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
-
-		// 检查当前数据是否包含 completed 状态和 usage 信息
 		var streamResponse dto.ResponsesStreamResponse
 		if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
-			logger.LogError(c, "failed to unmarshal stream response: "+err.Error())
+			logger.LogError(c, common.LogText("failed to unmarshal stream response: %s", err.Error()))
 			sr.Error(err)
 			return
 		}
 		if streamResponse.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
+		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
+
+		// Hold early lifecycle events so an upstream failure can be retried before
+		// the client receives any part of this response.
 		if isResponsesStreamFailureEvent(streamResponse) {
-			accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
 			streamErr = responsesStreamFailureError(streamResponse)
 			if forwarded || responseWriterStarted(c) {
-				flushPendingEvents()
-				sendResponsesStreamData(c, streamResponse, data)
-				streamErr = types.WithOpenAIError(streamErr.ToOpenAIError(), streamErr.StatusCode, types.ErrOptionWithSkipRetry())
+				types.ErrOptionWithSkipRetry()(streamErr)
+				if err := flushPendingEvents(); err != nil {
+					sr.Error(err)
+				} else if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
+					sr.Error(err)
+				}
 			}
 			sr.Stop(streamErr)
 			return
 		}
 		if !forwarded && isResponsesStreamEarlyLifecycleEvent(streamResponse.Type) {
-			accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
-			pendingEvents = append(pendingEvents, responsesStreamEvent{
-				response: streamResponse,
-				data:     data,
-			})
+			pendingEvents = append(pendingEvents, responsesStreamEvent{response: streamResponse, data: data})
 			return
 		}
-		flushPendingEvents()
-		sendResponsesStreamData(c, streamResponse, data)
+		if err := flushPendingEvents(); err != nil {
+			sr.Stop(err)
+			return
+		}
+		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
+			sr.Stop(err)
+			return
+		}
 		forwarded = true
-		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
-		switch streamResponse.Type {
-		case "response.completed", "response.done":
-			completed = true
-			sr.Done()
-		case "error", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
+		if (streamResponse.Type == "response.completed" || streamResponse.Type == "response.done") &&
+			streamResponse.Response != nil && info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted) {
 			sr.Done()
 		}
 	})
 
+	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
+	info.StreamStatus.RequireTerminal()
 	if streamErr != nil {
 		return nil, streamErr
 	}
-	if !completed && info != nil && info.StreamStatus != nil && info.StreamStatus.EndReason == relaycommon.StreamEndReasonEOF {
+	if info.StreamStatus.EndReason == relaycommon.StreamEndReasonEOF &&
+		info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeUnknown) {
 		streamErr = responsesStreamClosedBeforeCompletedError()
 		if forwarded || responseWriterStarted(c) {
-			flushPendingEvents()
-			streamResponse, data := responsesStreamClosedBeforeCompletedEvent(streamErr)
-			sendResponsesStreamData(c, streamResponse, data)
-			streamErr = types.WithOpenAIError(streamErr.ToOpenAIError(), streamErr.StatusCode, types.ErrOptionWithSkipRetry())
+			types.ErrOptionWithSkipRetry()(streamErr)
+			if err := flushPendingEvents(); err != nil {
+				info.StreamStatus.RecordError(err.Error())
+			} else {
+				streamResponse, data := responsesStreamClosedBeforeCompletedEvent(streamErr)
+				if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
+					info.StreamStatus.RecordError(err.Error())
+				}
+			}
+			info.StreamStatus.MarkFailed(string(streamErr.GetErrorCode()), string(streamErr.GetErrorType()), streamErr.StatusCode)
 		}
 		return nil, streamErr
 	}
-	flushPendingEvents()
-
-	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
-	info.StreamStatus.RequireTerminal()
+	if err := flushPendingEvents(); err != nil {
+		info.StreamStatus.RecordError(err.Error())
+	}
 	return accumulator.Finish(), nil
 }
 
 func rewriteSGLangResponsesCreatedAt(info *relaycommon.RelayInfo, payload []byte, path string, createdAt dto.IntValue) []byte {
-	if info.GetChannelType() != constant.ChannelTypeSGLang || !gjson.GetBytes(payload, path).Exists() {
+	if info.GetChannelType() != constant.ChannelTypeSGLang || !ojson.GetBytes(payload, path).Exists() {
 		return payload
 	}
-	patched, err := sjson.SetBytes(payload, path, int(createdAt))
+	patched, err := ojson.SetBytes(payload, path, int(createdAt))
 	if err != nil {
 		return payload
 	}
@@ -177,7 +188,14 @@ func isResponsesStreamFailureEvent(event dto.ResponsesStreamResponse) bool {
 	// not a transport failure. Forward and settle it so clients receive the
 	// upstream outcome and accounting retains any reported usage. Keep the
 	// older retry path for malformed early failures that omit the status.
-	return event.Type == "response.failed" && (event.Response == nil || gjson.ParseBytes(event.Response.Status).String() != "failed")
+	if event.Type != "response.failed" {
+		return false
+	}
+	var status string
+	if event.Response != nil {
+		_ = common.Unmarshal(event.Response.Status, &status)
+	}
+	return status != "failed"
 }
 
 func isResponsesStreamEarlyLifecycleEvent(eventType string) bool {
@@ -201,7 +219,8 @@ func responsesStreamClosedBeforeCompletedEvent(streamErr *types.NewAPIError) (dt
 	streamResponse := dto.ResponsesStreamResponse{
 		Type: "response.failed",
 		Response: &dto.OpenAIResponsesResponse{
-			Error: streamErr.ToOpenAIError(),
+			Status: []byte(`"failed"`),
+			Error:  streamErr.ToOpenAIError(),
 		},
 	}
 	data, err := common.Marshal(streamResponse)

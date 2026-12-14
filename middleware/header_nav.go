@@ -101,18 +101,13 @@ func parseHeaderNavBool(value any, fallback bool) bool {
 	}
 }
 
-func isRootCredential(c *gin.Context) bool {
-	user, _, _, err := classifyDashboardCredential(c)
-	return err == nil && user != nil && user.Role >= common.RoleRootUser
-}
-
 func HeaderNavModuleAuth(module string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		access := getHeaderNavAccess(module)
 		if !access.Enabled {
-			if isRootCredential(c) {
-				c.Set("role", common.RoleRootUser)
-				c.Next()
+			// Keep root pricing management available without reopening the public model square.
+			if module == "pricing" && c.GetHeader("Authorization") != "" {
+				RootAuth()(c)
 				return
 			}
 			c.JSON(http.StatusForbidden, gin.H{
@@ -136,13 +131,6 @@ func HeaderNavModulePublicOrUserAuth(module string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		access := getHeaderNavAccess(module)
 		if !access.Enabled || access.RequireAuth {
-			if !access.Enabled {
-				if isRootCredential(c) {
-					c.Set("role", common.RoleRootUser)
-					c.Next()
-					return
-				}
-			}
 			UserAuth()(c)
 			return
 		}

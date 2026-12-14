@@ -10,3 +10,8 @@ docs
 /web/node_modules
 /web/dist
 !THIRD-PARTY-LICENSES.md
+
+# Exclude deployment secrets and runtime state from the build context.
+.env*
+/data/
+/logs/
