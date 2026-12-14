@@ -76,8 +76,10 @@ func InitOptionMap() {
 	common.OptionMap["WeChatAuthEnabled"] = strconv.FormatBool(common.WeChatAuthEnabled)
 	common.OptionMap["TurnstileCheckEnabled"] = strconv.FormatBool(common.TurnstileCheckEnabled)
 	common.OptionMap["RegisterEnabled"] = strconv.FormatBool(common.RegisterEnabled)
-	common.OptionMap[registrationIPBlacklistKey] = ""
-	registrationIPBlacklist = nil
+	common.OptionMap[manualIPBlacklistKey] = ""
+	manualIPBlacklist = nil
+	common.OptionMap[LoginIPUserLimitKey] = strconv.Itoa(defaultLoginIPLimit)
+	common.OptionMap[LoginIPWindowHoursKey] = strconv.Itoa(defaultLoginIPHours)
 	common.OptionMap["AutomaticDisableChannelEnabled"] = strconv.FormatBool(common.AutomaticDisableChannelEnabled)
 	common.OptionMap["AutomaticEnableChannelEnabled"] = strconv.FormatBool(common.AutomaticEnableChannelEnabled)
 	common.OptionMap["LogConsumeEnabled"] = strconv.FormatBool(common.LogConsumeEnabled)
@@ -266,7 +268,7 @@ func LoadOptionsFromDatabase() error {
 		}
 	}
 	applyPasskeyDomainOptions(passkeyOptions)
-	return nil
+	return reloadLoginIPPolicy()
 }
 
 func SyncOptions(frequency int) {
@@ -280,8 +282,13 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
-	if key == registrationIPBlacklistKey {
-		_, err := parseRegistrationIPBlacklist(value)
+	switch key {
+	case LoginIPAutoBlocksKey, LoginIPUnblockKey:
+		return common.NewMessage("Automatic IP block information is read-only.")
+	case LoginIPUserLimitKey, LoginIPWindowHoursKey:
+		return validateLoginIPSetting(key, value)
+	case manualIPBlacklistKey:
+		_, err := parseIPBlacklist(value)
 		return err
 	}
 	if key == legacyAccessTokenRetireAtKey {
@@ -336,7 +343,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if key == registrationIPBlacklistKey {
+	if key == manualIPBlacklistKey || key == LoginIPUserLimitKey || key == LoginIPWindowHoursKey {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
@@ -433,10 +440,20 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if policySnapshot != nil {
 		requestPolicySnapshot.Store(policySnapshot)
 	}
+	for key := range values {
+		if key == LoginIPUserLimitKey || key == LoginIPWindowHoursKey {
+			return reloadLoginIPPolicy()
+		}
+	}
 	return nil
 }
 
 func updateOptionMap(key string, value string) (err error) {
+	if key == LoginIPUserLimitKey || key == LoginIPWindowHoursKey {
+		if err := validateLoginIPSetting(key, value); err != nil {
+			return err
+		}
+	}
 	if key == retiredThemeOptionKey || key == legacyAccessTokenRetireAtKey {
 		common.OptionMapRWMutex.Lock()
 		delete(common.OptionMap, key)
@@ -445,12 +462,12 @@ func updateOptionMap(key string, value string) (err error) {
 	}
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
-	if key == registrationIPBlacklistKey {
-		blocked, err := parseRegistrationIPBlacklist(value)
+	if key == manualIPBlacklistKey {
+		blocked, err := parseIPBlacklist(value)
 		if err != nil {
 			return err
 		}
-		registrationIPBlacklist = blocked
+		manualIPBlacklist = blocked
 	}
 	common.OptionMap[key] = value
 

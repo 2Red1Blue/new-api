@@ -345,6 +345,7 @@ func migrateDB() error {
 		&Token{},
 		&User{},
 		&UserSession{},
+		&LoginIPBlock{},
 		&AuthFlow{},
 		&ExternalIdentityClaim{},
 		&PasskeyCredential{},

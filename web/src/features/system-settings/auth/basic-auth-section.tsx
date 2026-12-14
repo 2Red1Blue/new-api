@@ -20,7 +20,6 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMemo } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import * as z from 'zod'
 
 import {
   Form,
@@ -44,56 +43,36 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
 import { useUpdateOption } from '../hooks/use-update-option'
-
-const INVALID_REGISTRATION_IP_BLACKLIST =
-  'Invalid registration IP blacklist. Enter IPv4 or IPv6 addresses separated by commas or whitespace.'
-const ipAddressSchema = z.union([z.ipv4(), z.ipv6()])
-
-function splitRegistrationIPs(value: string): string[] {
-  return value.split(/[,\s]+/u).filter(Boolean)
-}
-
-const basicAuthSchema = z.object({
-  PasswordLoginEnabled: z.boolean(),
-  PasswordRegisterEnabled: z.boolean(),
-  EmailVerificationEnabled: z.boolean(),
-  RegisterEnabled: z.boolean(),
-  RegistrationIPBlacklist: z
-    .string()
-    .refine(
-      (value) =>
-        splitRegistrationIPs(value).every(
-          (address) => ipAddressSchema.safeParse(address).success
-        ),
-      INVALID_REGISTRATION_IP_BLACKLIST
-    ),
-  EmailDomainRestrictionEnabled: z.boolean(),
-  EmailAliasRestrictionEnabled: z.boolean(),
-  EmailDomainWhitelist: z.string(),
-})
-
-type BasicAuthFormValues = z.infer<typeof basicAuthSchema>
+import { AutomaticallyBlockedIPs } from './automatically-blocked-ips'
+import {
+  basicAuthSchema,
+  ipAccessFieldErrors,
+  splitIPBlacklist,
+  type BasicAuthFormValues,
+} from './basic-auth-form'
+import { IPAccessSettings } from './ip-access-settings'
 
 type BasicAuthSectionProps = {
   defaultValues: BasicAuthFormValues
+  autoBlocks: string
 }
 
-export function BasicAuthSection({ defaultValues }: BasicAuthSectionProps) {
+export function BasicAuthSection(props: BasicAuthSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
 
   const formDefaults = useMemo<BasicAuthFormValues>(
     () => ({
-      ...defaultValues,
-      RegistrationIPBlacklist: splitRegistrationIPs(
-        defaultValues.RegistrationIPBlacklist
+      ...props.defaultValues,
+      RegistrationIPBlacklist: splitIPBlacklist(
+        props.defaultValues.RegistrationIPBlacklist
       ).join('\n'),
-      EmailDomainWhitelist: defaultValues.EmailDomainWhitelist.split(',')
+      EmailDomainWhitelist: props.defaultValues.EmailDomainWhitelist.split(',')
         .map((domain) => domain.trim())
         .filter(Boolean)
         .join('\n'),
     }),
-    [defaultValues]
+    [props.defaultValues]
   )
 
   const form = useForm<BasicAuthFormValues>({
@@ -103,46 +82,60 @@ export function BasicAuthSection({ defaultValues }: BasicAuthSectionProps) {
 
   useResetForm(form, formDefaults)
 
+  const isSaving = form.formState.isSubmitting || updateOption.isPending
+
   const onSubmit = async (data: BasicAuthFormValues) => {
-    const updates: Array<{ key: string; value: string | boolean }> = []
+    const {
+      LoginIPUserLimit,
+      LoginIPWindowHours,
+      RegistrationIPBlacklist,
+      ...otherValues
+    } = data
+    const previousLimit = props.defaultValues.LoginIPUserLimit
+    // Each option separately re-evaluates blocks. Stop or relax counting first
+    // when loosening an active limit, and set the window before enabling it.
+    const relaxesActiveLimit =
+      previousLimit > 0 &&
+      (LoginIPUserLimit === 0 || LoginIPUserLimit > previousLimit)
+    const ipPolicyValues = relaxesActiveLimit
+      ? { LoginIPUserLimit, LoginIPWindowHours }
+      : { LoginIPWindowHours, LoginIPUserLimit }
+    const nextValues: BasicAuthFormValues = {
+      ...otherValues,
+      EmailDomainWhitelist: data.EmailDomainWhitelist.split('\n')
+        .map((domain) => domain.trim())
+        .filter(Boolean)
+        .join(','),
+      ...ipPolicyValues,
+      RegistrationIPBlacklist: splitIPBlacklist(RegistrationIPBlacklist).join(
+        ','
+      ),
+    }
+    const previousValues: BasicAuthFormValues = {
+      ...props.defaultValues,
+      RegistrationIPBlacklist: splitIPBlacklist(
+        props.defaultValues.RegistrationIPBlacklist
+      ).join(','),
+    }
 
-    Object.entries(data).forEach(([key, value]) => {
-      if (key === 'EmailDomainWhitelist') {
-        if (typeof value !== 'string') return
-        const domains = value
-          .split('\n')
-          .map((domain) => domain.trim())
-          .filter(Boolean)
-          .join(',')
-        if (domains !== defaultValues.EmailDomainWhitelist) {
-          updates.push({ key, value: domains })
-        }
-      } else if (key === 'RegistrationIPBlacklist') {
-        const addresses = splitRegistrationIPs(data.RegistrationIPBlacklist)
-        if (addresses.join('\n') !== formDefaults.RegistrationIPBlacklist) {
-          updates.push({ key, value: addresses.join(',') })
-        }
-      } else if (value !== defaultValues[key as keyof typeof defaultValues]) {
-        updates.push({ key, value })
-      }
-    })
+    for (const [key, value] of Object.entries(nextValues)) {
+      const optionKey = key as keyof BasicAuthFormValues
+      if (value === previousValues[optionKey]) continue
 
-    for (const update of updates) {
       try {
-        await updateOption.mutateAsync(update)
+        await updateOption.mutateAsync({ key, value })
       } catch (error) {
+        const errorMessage =
+          ipAccessFieldErrors[key as keyof typeof ipAccessFieldErrors]
         if (
-          update.key === 'RegistrationIPBlacklist' &&
+          errorMessage &&
           getServerErrorSources(error).some(
             (source) =>
-              source.message_key === INVALID_REGISTRATION_IP_BLACKLIST ||
-              source.message === INVALID_REGISTRATION_IP_BLACKLIST
+              source.message_key === errorMessage ||
+              source.message === errorMessage
           )
         ) {
-          form.setError('RegistrationIPBlacklist', {
-            type: 'server',
-            message: INVALID_REGISTRATION_IP_BLACKLIST,
-          })
+          form.setError(optionKey, { type: 'server', message: errorMessage })
         }
         return
       }
@@ -155,7 +148,7 @@ export function BasicAuthSection({ defaultValues }: BasicAuthSectionProps) {
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={isSaving}
           />
           <FormField
             control={form.control}
@@ -306,35 +299,16 @@ export function BasicAuthSection({ defaultValues }: BasicAuthSectionProps) {
             )}
           />
 
-          <FormField
-            control={form.control}
-            name='RegistrationIPBlacklist'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Registration IP blacklist')}</FormLabel>
-                <FormControl>
-                  <Textarea
-                    placeholder={'192.0.2.10\n2001:db8::10'}
-                    rows={4}
-                    autoCapitalize='none'
-                    spellCheck={false}
-                    {...field}
-                  />
-                </FormControl>
-                <FormDescription>
-                  {t(
-                    'Enter individual IPv4 or IPv6 addresses separated by commas or whitespace. Leave blank to clear the list.'
-                  )}{' '}
-                  {t(
-                    'Listed addresses are blocked from new registrations and registration verification codes. Existing accounts can still sign in.'
-                  )}
-                </FormDescription>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+          <IPAccessSettings />
         </SettingsForm>
       </Form>
+      <AutomaticallyBlockedIPs
+        autoBlocks={props.autoBlocks}
+        isSaving={isSaving}
+        onUnblock={(ip) =>
+          updateOption.mutateAsync({ key: 'LoginIPUnblock', value: ip })
+        }
+      />
     </SettingsSection>
   )
 }

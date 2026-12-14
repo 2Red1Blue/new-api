@@ -334,9 +334,6 @@ func dispatchAccountEmail(c *gin.Context, email string, deliver func(email, lang
 }
 
 func SendEmailVerification(c *gin.Context) {
-	if rejectBlockedRegistration(c) {
-		return
-	}
 	requireEmail, err := passwordRegistrationPolicy()
 	if err != nil {
 		common.ApiError(c, err)

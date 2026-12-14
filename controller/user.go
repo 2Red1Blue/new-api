@@ -205,6 +205,20 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 }
 
 func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBundle) {
+	// This is the common completion point for password, OAuth, passkey and
+	// second-factor logins. Never send credentials for the triggering login.
+	if blocked, err := model.AdmitLoginIP(c.ClientIP(), user.Id); blocked || err != nil {
+		setAuthNoStore(c)
+		if _, revokeErr := model.RevokeUserSession(user.Id, bundle.Session.SID, "login_ip_denied"); revokeErr != nil {
+			logger.LogError(c.Request.Context(), common.LogText("Failed to revoke denied login session: %v", revokeErr))
+		}
+		if err != nil {
+			writeAuthSessionError(c, err)
+		} else {
+			middleware.DenyBlockedIP(c)
+		}
+		return
+	}
 	c.Set("login_method", bundle.Session.LoginMethod)
 	model.UpdateUserLastLoginAt(user.Id)
 	service.WriteRefreshCookie(c, bundle.RefreshToken)
@@ -237,14 +251,6 @@ func passwordRegistrationPolicy() (requireEmail bool, err error) {
 	return common.EmailVerificationEnabled, nil
 }
 
-func rejectBlockedRegistration(c *gin.Context) bool {
-	if !model.RegistrationIPBlocked(c.ClientIP()) {
-		return false
-	}
-	common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Registration is not available from this IP address."))
-	return true
-}
-
 func recordRegistration(c *gin.Context, user *model.User, method string) {
 	model.RecordAuditLog(c, model.AuditLog{
 		UserId: user.Id, Username: user.Username, ActorRole: user.Role,
@@ -254,9 +260,6 @@ func recordRegistration(c *gin.Context, user *model.User, method string) {
 }
 
 func Register(c *gin.Context) {
-	if rejectBlockedRegistration(c) {
-		return
-	}
 	requireEmail, err := passwordRegistrationPolicy()
 	if err != nil {
 		common.ApiError(c, err)

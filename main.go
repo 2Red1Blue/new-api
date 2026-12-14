@@ -131,6 +131,7 @@ func main() {
 
 	// Every node reloads a topic within seconds of a write to it on any node.
 	// The periodic reloads below stay for writes that do not bump a topic.
+	service.RegisterSyncTopic(model.SyncTopicLoginIPBlocks, func(context.Context) error { return model.InitLoginIPGuard() })
 	service.RegisterSyncTopic(model.SyncTopicOptions, func(context.Context) error { return model.LoadOptionsFromDatabase() })
 	if common.MemoryCacheEnabled || common.IsMasterNode {
 		service.RegisterSyncTopic(model.SyncTopicChannels, func(ctx context.Context) error {
@@ -395,6 +396,9 @@ func InitResources() error {
 	err = model.InitLogDB()
 	if err != nil {
 		return err
+	}
+	if err := model.InitLoginIPGuard(); err != nil {
+		return fmt.Errorf("initialize login IP protection: %w", err)
 	}
 
 	// Initialize Redis

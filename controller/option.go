@@ -82,7 +82,12 @@ func buildCompletionRatioMetaValue(optionValues map[string]string) string {
 }
 
 func GetOptions(c *gin.Context) {
-	var options []*model.Option
+	blocks, err := common.Marshal(model.AutomaticIPBlocks())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	options := []*model.Option{{Key: model.LoginIPAutoBlocksKey, Value: string(blocks)}}
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
@@ -436,7 +441,11 @@ func UpdateOption(c *gin.Context) {
 		common.ApiSuccess(c, change)
 		return
 	}
-	err = model.UpdateOption(option.Key, option.Value.(string))
+	if option.Key == model.LoginIPUnblockKey {
+		err = model.UnblockLoginIP(option.Value.(string))
+	} else {
+		err = model.UpdateOption(option.Key, option.Value.(string))
+	}
 	if err != nil {
 		if errors.Is(err, system_setting.ErrPasskeyRPIDInvalid) {
 			writeSecurityOperationError(c, err)

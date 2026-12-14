@@ -7,15 +7,19 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -301,7 +305,7 @@ func TestPublicEmailResponsesDoNotWaitForDelivery(t *testing.T) {
 	}
 }
 
-func TestRegistrationIPBlacklistAndUserActivity(t *testing.T) {
+func TestSiteIPBlacklistAndUserActivity(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}))
 	register, password, verification := common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
@@ -317,21 +321,23 @@ func TestRegistrationIPBlacklistAndUserActivity(t *testing.T) {
 	require.Error(t, model.UpdateOption(key, "192.0.2.5,invalid"))
 	engine := gin.New()
 	require.NoError(t, engine.SetTrustedProxies([]string{"127.0.0.1"}))
+	engine.Use(middleware.IPBlacklist())
 	engine.POST("/api/user/register", Register)
 	engine.GET("/api/verification", SendEmailVerification)
+	engine.GET("/v1/models", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	const payload = `{"username":"guard-test","password":"test-password-123"}`
 	for _, addr := range []string{"192.0.2.41:1234", "[::ffff:192.0.2.41]:1234", "[2001:db8:0::41]:1234"} {
-		for _, path := range []string{"/api/user/register", "/api/verification"} {
-			method := http.MethodPost
-			if path == "/api/verification" {
-				method = http.MethodGet
-			}
-			req := httptest.NewRequest(method, path, strings.NewReader(payload))
+		for _, route := range []struct{ method, path string }{
+			{http.MethodPost, "/api/user/register"},
+			{http.MethodGet, "/api/verification"},
+			{http.MethodGet, "/v1/models"},
+		} {
+			req := httptest.NewRequest(route.method, route.path, strings.NewReader(payload))
 			req.RemoteAddr = addr
 			req.Header.Set("X-Forwarded-For", "192.0.2.99")
 			w := httptest.NewRecorder()
 			engine.ServeHTTP(w, req)
-			require.Equal(t, http.StatusForbidden, w.Code)
+			require.Equal(t, http.StatusForbidden, w.Code, route.path)
 		}
 	}
 	var count int64
@@ -340,8 +346,6 @@ func TestRegistrationIPBlacklistAndUserActivity(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/example", nil)
 	c.Request.RemoteAddr = "192.0.2.41:1234"
-	_, _, err := findOrCreateOAuthUser(c, &authFlowTestOAuthProvider{}, &oauth.OAuthUser{ProviderUserID: "new"}, nil, "")
-	require.ErrorAs(t, err, new(*OAuthRegistrationDisabledError))
 
 	require.NoError(t, model.UpdateOption(key, ""))
 	req := httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(payload))
@@ -352,7 +356,6 @@ func TestRegistrationIPBlacklistAndUserActivity(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `"success":true`)
 	var user model.User
 	require.NoError(t, db.Where("username = ?", "guard-test").First(&user).Error)
-	require.NoError(t, model.UpdateOption(key, "192.0.2.41"))
 	existing, _, err := findOrCreateOAuthUser(c, &boundLoginOAuthProvider{userID: user.Id}, &oauth.OAuthUser{ProviderUserID: "existing"}, nil, "")
 	require.NoError(t, err)
 	require.Equal(t, user.Id, existing.Id)
@@ -379,6 +382,107 @@ func TestRegistrationIPBlacklistAndUserActivity(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestLoginIPBlacklistPersistsAndUnblockRestartsCounting(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.SystemTask{}, &model.LoginIPBlock{}))
+	configureEmailDelivery(t, map[string]string{})
+	loginEnabled, encryptionEnabled := common.PasswordLoginEnabled, common.PasswordLoginEncryptionEnabled
+	common.PasswordLoginEnabled, common.PasswordLoginEncryptionEnabled = true, false
+	t.Cleanup(func() {
+		model.StopLoginIPGuard()
+		common.PasswordLoginEnabled, common.PasswordLoginEncryptionEnabled = loginEnabled, encryptionEnabled
+	})
+
+	const ip = "192.0.2.46"
+	const password = "ip-guard-password-123"
+	passwordHash, err := common.Password2Hash(password)
+	require.NoError(t, err)
+	users := make([]model.User, 6)
+	for i := range users {
+		name := "ip-guard-" + strconv.Itoa(i+1)
+		users[i] = model.User{Username: name, Password: passwordHash, AffCode: name, Role: common.RoleCommonUser}
+	}
+	require.NoError(t, db.Create(&users).Error)
+	// A successful login older than the configured default window contributes no account.
+	require.NoError(t, model.LOG_DB.Create(&model.AuditLog{
+		EventId: "older-login", UserId: users[5].Id, ActorRole: common.RoleCommonUser,
+		Ip: ip, Category: model.AuditCategoryLogin, Action: "login", Success: true,
+		CreatedAt: time.Now().Add(-31 * 24 * time.Hour).Unix(),
+	}).Error)
+	require.NoError(t, model.InitLoginIPGuard())
+
+	engine := gin.New()
+	require.NoError(t, engine.SetTrustedProxies(nil))
+	engine.Use(middleware.IPBlacklist())
+	engine.POST("/api/user/login", Login)
+	engine.GET("/v1/models", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = ip + ":1234"
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, req)
+		return w
+	}
+	login := func(user model.User, submittedPassword string, status int, success bool) {
+		t.Helper()
+		body, err := common.Marshal(LoginRequest{Username: user.Username, Password: submittedPassword})
+		require.NoError(t, err)
+		w := request(http.MethodPost, "/api/user/login", string(body))
+		require.Equal(t, status, w.Code, "login for %s", user.Username)
+		var result struct {
+			Success bool `json:"success"`
+			Data    struct {
+				AccessToken string `json:"access_token"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+		require.Equal(t, success, result.Success, "login for %s", user.Username)
+		assert.Equal(t, success, result.Data.AccessToken != "", "access token presence for %s", user.Username)
+		cookies := w.Header().Values("Set-Cookie")
+		hasRefreshCookie := slices.ContainsFunc(cookies, func(cookie string) bool {
+			return strings.HasPrefix(cookie, service.RefreshCookieName+"=")
+		})
+		assert.Equal(t, success, hasRefreshCookie, "refresh cookie presence for %s", user.Username)
+		if !success {
+			assert.Zero(t, len(cookies), "cookie count for %s", user.Username)
+		}
+	}
+
+	login(users[0], password, http.StatusOK, true)
+	login(users[0], password, http.StatusOK, true)
+	login(users[5], "incorrect-password", http.StatusOK, false)
+	login(users[1], password, http.StatusOK, true)
+	model.StopLoginIPGuard()
+	require.NoError(t, model.InitLoginIPGuard())
+	for _, user := range users[2:5] {
+		login(user, password, http.StatusOK, true)
+	}
+	assert.Equal(t, http.StatusNoContent, request(http.MethodGet, "/v1/models", "").Code)
+	login(users[5], password, http.StatusForbidden, false)
+	activeSessions, err := model.CountActiveUserSessions(users[5].Id, time.Now().Unix())
+	require.NoError(t, err)
+	assert.Zero(t, activeSessions)
+	var deniedSession model.UserSession
+	require.NoError(t, db.Select("status", "revoked_reason").Where("user_id = ?", users[5].Id).Take(&deniedSession).Error)
+	assert.Equal(t, model.UserSessionStatusRevoked, deniedSession.Status)
+	assert.Equal(t, "login_ip_denied", deniedSession.RevokedReason)
+	assert.Equal(t, http.StatusForbidden, request(http.MethodGet, "/v1/models", "").Code)
+	model.StopLoginIPGuard()
+	require.NoError(t, model.InitLoginIPGuard())
+	assert.Equal(t, http.StatusForbidden, request(http.MethodGet, "/v1/models", "").Code)
+
+	require.NoError(t, model.UnblockLoginIP(ip))
+	model.StopLoginIPGuard()
+	require.NoError(t, model.InitLoginIPGuard())
+	assert.Equal(t, http.StatusNoContent, request(http.MethodGet, "/v1/models", "").Code)
+	login(users[5], password, http.StatusOK, true)
+	for _, user := range users[:4] {
+		login(user, password, http.StatusOK, true)
+	}
+	login(users[4], password, http.StatusForbidden, false)
 }
 
 func TestRegistrationEmailRequiresSuccessfulLookupAndSingleUseCode(t *testing.T) {

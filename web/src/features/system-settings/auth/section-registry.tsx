@@ -30,12 +30,15 @@ const AUTH_SECTIONS = [
     titleKey: 'Basic Authentication',
     build: (settings: AuthSettings) => (
       <BasicAuthSection
+        autoBlocks={settings.LoginIPAutoBlocks}
         defaultValues={{
           PasswordLoginEnabled: settings.PasswordLoginEnabled,
           PasswordRegisterEnabled: settings.PasswordRegisterEnabled,
           EmailVerificationEnabled: settings.EmailVerificationEnabled,
           RegisterEnabled: settings.RegisterEnabled,
           RegistrationIPBlacklist: settings.RegistrationIPBlacklist,
+          LoginIPUserLimit: settings.LoginIPUserLimit,
+          LoginIPWindowHours: settings.LoginIPWindowHours,
           EmailDomainRestrictionEnabled: settings.EmailDomainRestrictionEnabled,
           EmailAliasRestrictionEnabled: settings.EmailAliasRestrictionEnabled,
           EmailDomainWhitelist: settings.EmailDomainWhitelist,
